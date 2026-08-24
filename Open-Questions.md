@@ -77,6 +77,7 @@ Each question below becomes a `Decision` work package in OpenProject and, once a
 | Q-46 | The Sub-Activity template has "Save as Draft" but no other template does. Is draft state a template-wide concept? | Templates |
 | Q-47 | Should removal of a template-mandatory activity be blocked during project creation? | Scheduling |
 | Q-48 | Retention and immutability requirements for the audit log. | Compliance |
+| Q-49 | ~~Grade B/C/D template `ownerRole` names didn't match the specialist titles QA expects.~~ **Resolved 2026-08-24:** the generic titles used only for Grade B/C/D-specific work were renamed to match the test plan (Performance Engineer → Thermal/CFD Engineer, Hardware Engineer → Hardware/PCB Engineer, LQC Incharge → Tooling Incharge, Software Engineer → Firmware Engineer; new designations added for Wireless Certification Specialist, Cloud Engineer, Packaging Engineer, Costing/Procurement Specialist, Warehouse Lead — each seeded with 2 employees). Titles that were already shared with unrelated activities in other grades (e.g. Reliability Engineer's DVT/climate-chamber use in Grade B, OQC Incharge's mass-production sign-off in Grade B) were left alone and only renamed on the specific Grade C/D activities the plan meant. Source changes: `templates.service.ts` `seedDefaultTemplates()`, `seed.ts` designations, `CreateTeamStep.tsx` `DEFAULT_ROLES`, admin `templates/page.tsx` `AVAILABLE_ROLES`. **Not yet applied to the live database** — see follow-up below. | Templates / QA |
 
 ---
 

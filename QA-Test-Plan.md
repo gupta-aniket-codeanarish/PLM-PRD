@@ -114,6 +114,7 @@ These cannot be fully specified until the corresponding decision is made:
 | Evaluation pass/fail | Q-21 |
 | Reports and search | Q-11, Q-12 |
 | Dashboard KPI accuracy | Q-13 |
+| Grade B/C/D role-name verification in the grade → team roles → schedule flow | Q-49 — fixed in source 2026-08-24, blocked on the live DB being reseeded/backfilled with the new role names before this can be tested |
 
 ---
 
