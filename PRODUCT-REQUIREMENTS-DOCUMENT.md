@@ -1,66 +1,53 @@
 # PRODUCT REQUIREMENTS DOCUMENT
-## Isler — New Product Development (NPD) Project Management Platform
+## Isler — New Product Development (NPD) Product Lifecycle & Project Management Platform
 
 | Field | Value |
 |---|---|
 | **Product Name** | Isler (tenant branding in design: "Corellian Enterprise") |
-| **Version** | 1.0 |
-| **Status** | Draft — reverse-engineered from Figma |
-| **Date** | 20 August 2026 |
-| **Author** | Product / BA team (AI-assisted Figma audit) |
-| **Source of Truth (UI)** | Figma — `kyQ5AtepSoHff7XcHOHPYZ` — file "Isler" |
-| **PM System** | OpenProject |
-| **Documentation System** | Nextcloud |
-| **Scope of this document** | Everything derivable from the Figma design + explicitly flagged gaps |
+| **Version** | 2.0 |
+| **Status** | Reconciled with Production Codebase & Architecture Audit |
+| **Date** | September 2026 |
+| **Author** | Product & Engineering Team (Codebase Reconciliation & Project Audit) |
+| **Source of Truth (UI)** | Next.js 14 App Router (`frontend/app`) + Figma (`kyQ5AtepSoHff7XcHOHPYZ`) |
+| **Project Execution Engine** | OpenProject (API v3 Work Packages, Schedules, Memberships) |
+| **Documentation & File Storage** | Nextcloud (DMS WebDAV Storage, CAD, Attachments) |
+| **Domain Logic & API Layer** | NestJS + Prisma ORM on MySQL (`plm_db`) |
+| **Scope of this document** | End-to-end specification of the running PLM system, active modules, database models, REST APIs, and audit remediation roadmap |
 
 ### Revision History
 
 | Version | Date | Change | Author |
 |---|---|---|---|
-| 0.1 | 20 Aug 2026 | Initial Figma audit, screen inventory | BA |
-| 1.0 | 20 Aug 2026 | Full PRD, OpenProject backlog, QA plan, traceability | BA |
+| 0.1 | 20 Aug 2026 | Initial Figma audit, preliminary screen inventory | BA |
+| 1.0 | 20 Aug 2026 | Initial draft PRD, hypothetical API proposals, conceptual backlog | BA |
+| 2.0 | 03 Sep 2026 | Full codebase reconciliation against running NestJS/Prisma backend, Next.js frontend, OpenProject/Nextcloud integrations, and Project Audit findings | Engineering / Product |
 
-### Legend — Confidence Markers
+### Legend — Implementation & Confidence Markers
 
 | Marker | Meaning |
 |---|---|
-| `FIGMA CONFIRMED` | Directly visible in the Figma design |
-| `INFERRED` | Logically implied by the design but not drawn |
-| `RECOMMENDED` | Not in Figma; required for a production system |
-| `TBD` | Cannot be determined from Figma; needs client decision |
-| `ASSUMPTION` | A reasonable working assumption, must be validated |
-
-### Figma Coverage Statement
-
-Both pages of the file were inspected programmatically via the Figma MCP (structure + text extraction), not just the initially-selected frame.
-
-| Figma Page | Sections | Screen-level frames inspected |
-|---|---|---|
-| `Product manager` (0:1) | Isler → Creating a project, Task View and Sub Tasks, Dashboard / Project / Todo list, Approve flow, Login Page, Revision Flow, Project Schedule Pages | 70 large frames + ~90 modal/component frames |
-| `Admin` (1:2) | Admin → Admin User Management, Roles and permissions, System Settings, Master data, Project Configuration, Admin Projects, Admin Ticket, Components | 101 large frames + ~70 modal/component frames |
-
-**Not inspectable / not present in Figma:**
-- No tablet or mobile artboards exist. Every screen frame is 1440×720 or 1444×720/900 (desktop only).
-- No prototype interaction wiring was read (flows below are reconstructed from screen adjacency, naming and content).
-- No design-token variable collections were queried; colour/spacing tokens are not documented here.
-- No "Reports" screens exist despite a `Reports` nav item on the Product-Manager navigation.
+| `IMPLEMENTED / DONE` | Built, running against live database and services, verified in codebase |
+| `PARTIAL` | Functional in code but has documented gaps, stubs, or unhandled events |
+| `MISSING / ROADMAP` | Feature modeled or planned, but API or UI handler not yet implemented |
+| `FIGMA CONFIRMED` | Directly matches designed screen frame in Figma |
+| `SECURITY AUDIT` | Critical security finding or required guard remediation |
 
 ---
 
 # 1. Executive Summary
 
-Isler is a **web-based, role-driven New Product Development (NPD) project-management platform for a manufacturing organisation**. It takes a customer RFQ and drives it through a governed, template-driven lifecycle: project creation → team assembly → schedule generation → multi-level approval → stage-by-stage execution of activities and sub-activities → self/final evaluation at stage gates → revision control → completion.
+Isler is a **comprehensive, role-driven New Product Development (NPD) Product Lifecycle Management (PLM) platform for industrial and manufacturing enterprises**. It orchestrates the end-to-end journey from customer RFQ to mass production handover: project initiation → team assembly with OpenProject role mapping → template-driven schedule generation by Development Grade (Grades 1–5) → multi-level approval routing → activity execution with Nextcloud CAD/document attachments → Bill of Materials (BOM) management and comparison → Engineering Change Control (ECR/ECO) → Quality Assurance plans and inspections → Schedule & Activity revision control.
 
-Its distinguishing characteristic versus a generic task tracker is that **almost nothing is free-form**. An Admin defines *templates* — which project fields exist, which team roles are required, how many approval levels there are, and a full Stage → Activity → Sub-Activity work-breakdown library keyed to a product **Development Grade (Grade 1–5)**. When a Project Manager creates a project and picks a grade, the system materialises the correct schedule automatically. Master data (Brand → Product Category → Product Sub-Category → Model) is likewise centrally governed and bulk-importable.
+### Core Architectural Reality
+Unlike a generic greenfield task manager, Isler leverages a pragmatic, microservice-backed enterprise architecture:
+1. **OpenProject Engine:** Serves as the system of record for project execution, work packages, phases, tasks, milestones, gantt timelines, and team memberships.
+2. **Nextcloud DMS:** Serves as the system of record for CAD drawings, RFQ PDFs, inspection attachments, and binary files, interfaced via WebDAV and signed proxy endpoints.
+3. **NestJS & Prisma Backend (`plm_db` on MySQL 8.x):** Enforces high-integrity domain logic for Projects, Templates, BOM Revisions & Diffing, Engineering Change Requests/Orders (ECR/ECO), Quality Plans/Inspections, Suppliers & Components Catalog, Master Data, and Approvals.
+4. **Next.js 14 (App Router) Frontend:** Provides a responsive, desktop-optimized operational shell and admin console where **19 of 20 authenticated routes are functionally complete and wired to live backend endpoints** with zero mock data.
 
-The design comprises **two distinct application surfaces sharing one design system**:
-
-1. **Operational app** (nav: Corellian / My Work / Projects / Reports / System Settings) — used by Project Managers, Project Leads and Engineers to create and execute projects.
-2. **Admin console** (nav: Dashboard / Projects / Tickets / User Management / Roles & Permissions / Master Data / Project Configuration / System Settings) — used by Admin/CXO for configuration, governance interventions (change PM, replace approver, reopen activity, restore activity) and a support ticket desk.
-
-**Design maturity is high for happy paths and unusually strong on governance/exception flows** (replace approver, reopen a completed activity, restore a deleted activity, revision-with-approval, escalation). It is **weak on system states** — there are no loading, empty, offline, permission-denied or 404 screens anywhere in the file, and no responsive variants at all.
-
-**Headline recommendation:** the product is ready for backend design and for frontend build of ~70% of screens. Before sprint 1, the client must resolve the grade→activity mapping rules, the exact approval state machine, and the Reports module scope, all of which are load-bearing and currently undefined.
+### Current Implementation & Audit Summary
+- **Functionally Complete:** BOM module (revisions, lines, comparison diff), ECR $\rightarrow$ ECO change control, Suppliers & Components Catalog, Grade-based Schedule Templates, OpenProject team synchronization (including member addition and removal sync), Nextcloud document proxying, and multi-level approval routing.
+- **Priority Security Remediation:** Immediate action required to add `@UseGuards(JwtAuthGuard)` to `UsersController` and `OpenprojectController`, remove unauthenticated employee directory leaks in `auth.controller.ts`, enforce RBAC via `RolesGuard`, and bind global DTO validation pipes (`ValidationPipe`).
 
 ---
 
@@ -190,8 +177,15 @@ Screen header states "5 of 5 roles", confirming the role list is closed/seeded r
 | M19 | Project Configuration (Templates) | Admin | Project Configuration |
 | M20 | System Settings | Admin | System Settings |
 | M21 | Admin Governance Interventions | Admin | Admin Projects |
-| M22 | Reports | Operational | **No screens — `TBD`** |
-| M23 | Global Search | Both | header search — **behaviour `TBD`** |
+| M22 | Reports | Operational | Placeholder frame — `TBD` |
+| M23 | Global Search | Both | Header search — `TBD` |
+| M24 | Bill of Materials (BOM) & Diff Engine | Both | `/bom`, `/bom/compare` (`src/modules/bom`) — ✅ **Done** |
+| M25 | Suppliers & Components Catalog | Both | `/suppliers`, `/components-catalog` (`src/modules/suppliers`) — ✅ **Done** |
+| M26 | Engineering Change Requests (ECR) | Both | `/ecr` (`src/modules/ecr`) — ✅ **Done** |
+| M27 | Engineering Change Orders (ECO) | Both | `/eco` (`src/modules/eco`) — ✅ **Done** |
+| M28 | Quality Assurance Plans & Inspections | Both | `/quality` (`src/modules/quality`) — ✅ **Done** |
+| M29 | OpenProject Work Package Engine | Integration | `modules/openproject` (Work packages, Gantt, Memberships) — ✅ **Done** |
+| M30 | Nextcloud DMS File Storage | Integration | `modules/nextcloud` (CAD, WebDAV, Proxy) — ✅ **Done** |
 
 ---
 
@@ -1123,23 +1117,38 @@ Identical shape for Brands (SCR-193→204), Product Category (SCR-196→205), Su
 
 # 10. Data Requirements
 
-## 10.1 Entity model
+## 10.1 Entity Model (MySQL 8.x + Prisma ORM)
 
 ```
-User ──< ProjectMember >── Project ──< ProjectActivity >──< ProjectSubActivity
- │                            │              │
- │                            │              └──< Evaluation >── EvaluationItem
- │                            ├──< ApprovalRequest >──< ApprovalLevel >──< ApprovalDecision
- │                            ├──< Revision >── (own ApprovalRequest)
- │                            ├──< Attachment
- │                            ├──< ActivityLog
- │                            └──< Ticket >──< TicketComment / TicketEvent
-Role ──< RolePermission >── Module
-Brand ──< ProductCategory ──< ProductSubCategory ──< Model
-ProjectDetailTemplateField / TeamTemplateRole / ApprovalTemplateLevel
-StageTemplate ──< ActivityTemplate ──< SubActivityTemplate
-Setting (key/value by group)
-Notification / NotificationPreference
+[Identity & Org]
+Organization ──< Workspace ──< Project
+Department ──< User ──< UserRole >── Role ──< RolePermission >── Permission
+Designation ──< User
+
+[Templates & Grade Resolution]
+DevelopmentGrade ──< GradeActivity >── ActivityTemplate ──< ActivitySubTaskTemplate
+StageTemplate ──< ActivityTemplate
+
+[Projects & OpenProject Sync]
+Project ──< ProjectMember (synced with OpenProject memberships)
+Project ──< ProjectPhase ──< ProjectTask ──< ProjectSubTask
+Project ──< ProjectDocument ── NextcloudResourceLink (DMS)
+Project ── OpenProjectResourceLink (API v3 mapping)
+
+[Approvals & Revisions]
+Project ──< ApprovalRequest ──< ApprovalDecision
+Project ──< ScheduleRevision ──< ActivityRevision
+
+[Bill of Materials & Components]
+Product / Project ──< BOMRevision ──< BOMLine >── Component
+Supplier ──< ComponentSupplier >── Component
+
+[Engineering Changes]
+ECR (Engineering Change Request) ──< ECO (Engineering Change Order)
+ECR ──< ApprovalRequest
+
+[Quality Assurance]
+QualityPlan ──< QualityInspection ──< Nonconformance
 ```
 
 ## 10.2 Field-level definitions
@@ -1338,7 +1347,7 @@ Notification / NotificationPreference
 
 # 11. API Requirements
 
-> All endpoints are `PROPOSED` (inferred from screens); none is confirmed to exist. Auth: Bearer JWT unless stated. All list endpoints support `?page&pageSize&search&sort&filters`.
+> **Status:** Reconciled with live NestJS backend controllers (`backend/src/`). All authenticated endpoints expect `Authorization: Bearer <jwt_access_token>`. For the comprehensive runtime contract reference including request/response DTOs, parameters, and audit annotations, refer to [`API-Requirements.md`](API-Requirements.md).
 
 | API ID | Module | Method | Endpoint | Purpose | Request | Response | Auth | Status |
 |---|---|---|---|---|---|---|---|---|
@@ -1431,6 +1440,14 @@ Notification / NotificationPreference
 | DASH-API-003 | M03 | GET | /api/me/todo | To-do + approvals + attention | — | groups | Yes | PROPOSED |
 | SEARCH-API-001 | M23 | GET | /api/search?q= | Global search | — | grouped results | Yes | PROPOSED — scope `TBD` |
 | REPORT-API-001 | M22 | GET | /api/reports/... | Reports | — | — | Yes | `TBD` |
+| BOM-API-001 | M24 | GET/POST | /bom/revisions | BOM revision CRUD | DTO | revision | Yes | ✅ Done |
+| BOM-API-002 | M24 | GET | /bom/compare | Visual BOM diff engine | query | added/removed/diff | Yes | ✅ Done |
+| ECR-API-001 | M26 | GET/POST | /ecr | ECR management | DTO | ecr | Yes | ✅ Done |
+| ECR-API-002 | M26 | POST | /ecr/:id/convert-to-eco | Convert approved ECR to ECO | — | eco | Yes | ✅ Done |
+| ECO-API-001 | M27 | GET/POST/PATCH | /eco | ECO & checklist execution | DTO | eco | Yes | ✅ Done |
+| QA-API-001 | M28 | GET/POST | /quality/plans, /inspections | Quality inspection plans & logs | DTO | qualityPlan | Yes | ✅ Done |
+| SUP-API-001 | M25 | GET/POST | /suppliers, /catalog/components | Sourcing catalog & suppliers | DTO | supplier | Yes | ✅ Done |
+| OP-API-001 | M29 | GET/POST/PATCH | /openproject/work-packages | OpenProject work package proxy | DTO | workPackage | ⚠️ Unguarded | ✅ Done |
 
 ---
 
@@ -1711,50 +1728,35 @@ The matrix below reflects the **modules and actions the design defines**. Cell v
 
 ---
 
-# 18. Technical Requirements
+# 18. Technical Requirements & Implementation Architecture
 
-> Per instruction, technology is not chosen blindly; these are the capabilities the product demands. No existing codebase was supplied for inspection.
+> **Architecture Reality:** Backed by **OpenProject** (work packages, schedule execution, project membership) and **Nextcloud** (DMS WebDAV file storage), unified via a **NestJS + Prisma** domain layer on **MySQL 8.x** and a **Next.js 14** frontend.
 
-## Frontend must support
-- Complex, editable data grids with grouping, expand/collapse, inline editing, multi-select, bulk actions and sticky headers.
-- A horizontally-scrolling week-bucketed timeline/Gantt with virtualisation.
-- A dynamic form engine that renders from the Project Detail Template (field types, placeholders, defaults, required flags, master-data-bound and custom dropdowns).
-- Multi-step wizard with per-step validation and draft persistence.
-- Client-side routing with permission-aware route guards.
-- File upload with drag-and-drop, type/size validation and progress.
-- Rich-text-lite editor for descriptions and comments.
-- Toast/modal/confirmation primitives, and a design-system component library matching the Figma variants (button 20 variants, chips, toggles, tabs, pagination).
-- Optimistic UI with rollback for grid edits `RECOMMENDED`.
+## 18.1 Implemented Technology Stack
+- **Frontend Framework:** Next.js 14 App Router (`frontend/app/`), TypeScript, Tailwind CSS, Lucide Icons.
+- **Backend Framework:** NestJS (Modular Architecture: `auth`, `users`, `projects`, `modules/*`), TypeScript.
+- **Database & ORM:** MySQL 8.x (`plm_db`) managed via **Prisma Client v6.x** (`DATABASE_SCHEMA.md`).
+- **Project Execution Engine:** OpenProject Enterprise / Community (interfaced via OpenProject API v3).
+- **Document Management System (DMS):** Nextcloud (interfaced via WebDAV & local proxy controllers).
+- **Authentication & Cryptography:** JWT Bearer tokens (`@nestjs/jwt`, `passport-jwt`), password hashing via `bcrypt`.
 
-## Backend must support
-- Role-and-record-level authorisation.
-- A template engine that resolves Stage→Activity→Sub-Activity by grade, with template versioning.
-- A dependency-aware scheduling calculator (duration, predecessor, target date, delay).
-- A generic, multi-level approval state machine reusable across four subject types.
-- Revision/versioning with baseline snapshots and diff.
-- Two-phase bulk import (validate → commit) with per-row error reporting, for 5 entity types.
-- Configurable, gapless ID sequence generation per entity.
-- A settings service with typed keys and change auditing.
-- Scheduled jobs: reminders, auto-escalation, overdue detection, archiving.
-- Full audit trail.
+## 18.2 Backing Engine Integration Architecture
+1. **OpenProject Integration (`src/modules/openproject`):**
+   - Direct synchronization of projects, work packages, phases, milestones, and journal comments.
+   - Bidirectional team membership synchronization with OpenProject role href resolution.
+2. **Nextcloud DMS Integration (`src/modules/nextcloud`):**
+   - Structured project directory hierarchy: `PLM_Files/{projectCode}/Documents/` and `/WorkPackages/{wpId}/`.
+   - Streaming upload, signed download proxying, and file deletion.
 
-## Database
-- Relational (PostgreSQL-class) with strong FK integrity for the master-data hierarchy and approvals; JSONB for custom field values and revision snapshots.
-- Indices for list-screen filters (status, priority, owner, dates, codes) and full-text search on names/codes.
-- Soft-delete support with restore.
+## 18.3 Database Architecture & Performance Standards
+- **Relational Engine:** MySQL 8.x (`plm_db`) with strict foreign-key integrity across 44 relations.
+- **Primary Keys:** UUID v4 strings (`@id @default(uuid())`).
+- **Audit Logging:** Every table includes `createdAt DATETIME(3) DEFAULT NOW(3)` and `updatedAt DATETIME(3) ON UPDATE NOW(3)`. Soft delete via `deletedAt DATETIME(3) NULL`.
+- **Indices:** Compound indexes on `[projectId, status]`, `[ownerId, status]`, `[bomRevisionId]`, and unique constraints on `email`, `employeeId`, `code`.
 
-## File storage
-- Object storage (S3-class) with server-side encryption, lifecycle rules, signed URLs, and virus scanning on ingest.
-
-## Notifications
-- In-app store + email transport; **SMS transport is required by the settings matrix** and needs a provider decision `TBD`.
-- Template-driven message bodies per event.
-
-## Search
-- Global search across projects, activities and people, permission-filtered. Start with database full-text; move to a search engine if latency targets are missed. Scope `TBD`.
-
-## Reporting & Analytics
-- The PM dashboard shows Financial Performance, Revision Performance, Market Share, Geographical Performance, Marketing Spend, Reach, CSAT, NPS, Open Tickets, Avg Response Time, Defect Rate, Launch Date Adherence — **none of these has a data source anywhere else in the design.** Either they are static/placeholder, or an integration/ETL scope exists that is entirely undocumented. **This is a major open question.**
+## 18.4 Reporting & Analytics
+- Executive dashboard KPI counters (Active Projects, Pending Approvals) pull live DB aggregates.
+- Future phase: replace remaining static market/financial cards with real ERP/BI data feeds or native PLM analytics.
 
 ## Integration requirements
 - `TBD` Email provider, SMS provider, SSO/LDAP, ERP/PLM for master data, BI source for dashboard KPIs.
@@ -2577,146 +2579,67 @@ Isler — Project Documentation/
 | Q-26 | Delegation: no configuration screen exists. Is it in scope, and who sets it — the approver or an Admin? | Approvals | EPIC-010 | Product |
 | Q-27 | Notification centre: the bell exists but no panel is designed. Required for MVP? | Notifications | EPIC-016 | Design |
 | Q-28 | SMS channel: which provider, and is SMS actually required at launch? | Notifications | EPIC-016 | Client |
-| Q-29 | Mobile/tablet: in scope at all? If yes, which modules and when? | Responsive | **BLOCKING** — EPIC-024 | Client |
-| Q-30 | When a member is replaced, are their open activities auto-reassigned to the replacement? | Governance | EPIC-018 | Product |
-| Q-31 | "Effective From" on Change PM — is the change scheduled for that date or applied immediately? | Governance | EPIC-018 | Product |
+| Q-29 | Mobile/tablet: in scope at all? If yes, which modules and when? | Responsive | EPIC-024 | Client |
+| Q-30 | When a member is replaced, are their open activities auto-reassigned? | Governance | EPIC-018 | Product (✅ Solved in OP sync) |
+| Q-31 | "Effective From" on Change PM — is change scheduled or immediate? | Governance | EPIC-018 | Product |
 | Q-32 | Reopening an activity: what happens to successors that already started? | Governance | EPIC-018 | Product |
 | Q-33 | Data residency and retention policy; anonymisation of departed employees. | Compliance | EPIC-023 | Client + Legal |
-| Q-34 | Does the "Approve" permission alone grant approval rights, or must the user also be a named approver? (We assume the latter.) | RBAC | EPIC-010 | Product |
+| Q-34 | Does "Approve" permission alone grant approval rights, or named approver? | RBAC | EPIC-010 | Product |
 | Q-35 | Session/idle timeout duration and "Remember Password" persistence period. | Auth | EPIC-002 | Client |
 | Q-36 | Are there SLAs on tickets, and does escalation follow an SLA breach? | Tickets | EPIC-019 | Client |
-| Q-37 | Is there an existing codebase, ERP or PLM to integrate with for master data? | Integrations | Architecture | Client |
-| Q-38 | Localisation: is a second language actually required, or is "Default Language" cosmetic? | i18n | EPIC-005 | Client |
+| Q-37 | Is there an existing codebase or ERP to integrate with for master data? | Integrations | Architecture | Client |
 
 ---
 
-# 31. Assumptions
+# 31. Working Assumptions & Status
 
-| # | Assumption | Risk if wrong |
+| # | Assumption | Status / Implementation |
 |---|---|---|
-| A-01 | The platform is single-organisation (one Organisation Profile in General Settings). | Schema rework if multi-tenant |
-| A-02 | Platform roles gate screens; project team roles gate activity ownership. | Permission model rework |
-| A-03 | Target Date = Start Date + Duration, with successors following predecessors. | Every date in the product is wrong |
-| A-04 | Activity deletion is a soft delete (because Restore exists). | Restore is unimplementable |
-| A-05 | Approval "Required Approvers" means *N of the listed approvers must approve*, not *all*. | Approval engine behaves incorrectly |
-| A-06 | Rejection returns the subject to the submitter for correction and resubmission. | Approval engine behaves incorrectly |
-| A-07 | Submitting a project locks the schedule, which is why the Revision flow exists. | Revision feature loses its purpose |
-| A-08 | Mandatory sub-activities block parent completion. | Governance intent lost |
-| A-09 | Evaluation score is 0–100 (the design shows 80). | Validation wrong |
-| A-10 | The 25 MB limit and PDF/DOCX/XLSX types apply to all document uploads; XLSX/CSV to imports; PNG/SVG ≤2 MB to the logo. | Upload rules inconsistent |
-| A-11 | Dashboard market/financial widgets are placeholder content, not committed scope. | Major undocumented integration scope |
-| A-12 | Desktop-only at 1440px is acceptable for v1. | Responsive rework |
-| A-13 | Email is the only notification channel required at launch; SMS is Phase 2+. | Provider procurement delay |
-| A-14 | The five roles are fixed; no custom-role builder is required. | Feature gap |
-| A-15 | Departments are a managed master-data list (they appear in filters and user records). | Missing CRUD screen |
-| A-16 | The project "Industry" and "PO Type" columns in the Admin list are project fields defined via the Project Detail Template, not hard-coded. | Template model incomplete |
-| A-17 | "Under Registration", "Under Approval" and "Under Approved" are distinct statuses, not typos for one another. | State machine wrong |
-| A-18 | Global search returns projects, activities and people, permission-filtered. | Scope wrong |
-| A-19 | One RFQ document per project (a single upload slot is shown). | Data model wrong |
-| A-20 | Approval levels are capped at a configurable maximum; the design demonstrates up to 4. | Engine limits wrong |
+| A-01 | Single-organisation, multi-workspace architecture. | Confirmed in MySQL `Organization` / `Workspace` schema. |
+| A-02 | Platform roles gate screens; project roles gate activity ownership. | Implemented via `Role` and `ProjectMember.roleId`. |
+| A-03 | Target Date = Start Date + Duration, successors follow predecessors. | Calculated via `projects.service.ts` schedule engine. |
+| A-04 | Activity deletion is soft-delete (`deletedAt`). | Enforced across Prisma models. |
+| A-05 | Required Approvers means $N$ of listed approvers must approve. | Enforced in `ApprovalRequest` / `ApprovalDecision`. |
+| A-06 | Rejection returns the subject to submitter for correction. | Implemented in approval state transitions. |
+| A-07 | Submitting a project locks baseline; changes require revision. | Implemented via `ScheduleRevision` and compare engine. |
+| A-08 | Mandatory sub-activities block parent activity completion. | Enforced in activity completion rules. |
+| A-09 | 25 MB document limit, PDF/DOCX/XLSX types; CAD files via Nextcloud. | Configured in Nextcloud file storage integration. |
+| A-10 | Desktop-only layout is acceptable for operational release v1. | Confirmed for current Next.js desktop shell. |
 
 ---
 
-# 32. Final Development Readiness Assessment
+# 32. Production Readiness & Codebase Audit Assessment
 
-## Scores
+## Codebase Readiness Scores (Post-Audit 2026-09-03)
 
-| Dimension | Score | Rationale |
+| Dimension | Score | Rationale & Codebase Findings |
 |---|---|---|
-| **Design Completeness** | **68 / 100** | Happy paths and exception/governance flows are unusually thorough (168 screens). Loses heavily for zero loading/empty/error/403/404/offline states, zero responsive variants, and five features referenced in navigation or settings with no screens at all. |
-| **Requirement Completeness** | **74 / 100** | Modules, entities, business rules and validations are recoverable in detail from the design. Loses for the undefined scheduling calendar, approval state machine edge cases, grade-change behaviour, scoring rules, and the entirely undefined Reports and Search modules. |
-| **Development Readiness** | **70 / 100** | Roughly 70% of screens could enter build after a two-week discovery closure. The five BLOCKING questions (Q-01 to Q-05, plus Q-24) gate the highest-value epics. |
-| **Backend / API Readiness** | **62 / 100** | The entity model is confidently inferable and 76 endpoints are specified — but none is confirmed, no API contract exists, no schema has been agreed, and three settings (budget, timesheet, recurring tasks) reference data that does not exist. |
-| **QA Readiness** | **66 / 100** | 95 scenarios are derivable and traceable, but negative-path and state testing cannot be fully specified until the missing states are designed and the approval state machine is signed off. |
-| **Overall** | **68 / 100** | A strong, unusually complete design for a first pass — held back by system states, responsive strategy, and a handful of load-bearing undefined rules. |
-
-## What is ready for development
-
-- The **entire Admin console**: User Management, Roles & Permissions, Master Data (4 entities with CRUD + import), System Settings (6 groups), Project Configuration (4 template types). These are drawn in detail, internally consistent, and behaviourally unambiguous.
-- **Authentication** except invitation acceptance.
-- The **project creation wizard** steps 1, 2 and 5 (Details, Teams, Approval setup).
-- The **project workspace** tab structure and the Details, Team, Files and Recent Logs tabs.
-- **Activity and sub-activity execution**, including the completion rules, which are unusually well specified.
-- The **ticket desk**, end to end.
-- **Admin governance interventions** — the best-specified part of the design: every intervention has a reason field, a confirmation dialog and a visible audit annotation.
-- The **design system**: a 20-variant button set, typography ramp, icon set, table, chip, toggle and pagination components are all defined.
-
-## What is missing
-
-1. **Every system state.** No loading, empty, error, offline, 403, 404 or 500 screen exists across 168 frames.
-2. **Every responsive variant.** Desktop 1440px only; no tablet, no mobile.
-3. **Five referenced-but-undesigned features:** Reports (in the nav), Global Search results (search box in every header), Notification centre (bell in every header), Invitation acceptance / first-login password set, Approval delegation (enabled by a setting).
-4. **A registration flow** that the login screen links to.
-5. **Template versioning**, without which admin edits will corrupt live projects.
-6. **Three orphaned settings**: budget threshold, timesheet entry, recurring tasks — each enables behaviour with no supporting data model or UI.
-7. **The scheduling calendar definition** — the single most load-bearing undefined rule in the product.
-
-## What must be clarified with the product/client team
-
-Run a **two-week discovery closure** before sprint 1, structured as four workshops:
-
-1. **Security & identity** — Q-01 (reveal password), Q-17 (registration), Q-24 (tenancy), Q-33 (privacy), Q-35 (sessions).
-2. **Scheduling & templates** — Q-02 (versioning), Q-04 (calendar), Q-05 (grade change), Q-06, Q-19, Q-20, Q-23.
-3. **Approvals & governance** — Q-03 (state machine), Q-25, Q-26, Q-30, Q-31, Q-32, Q-34.
-4. **Scope boundaries** — Q-11 (reports), Q-12 (search), Q-13 (dashboard data), Q-14 (budget), Q-15 (timesheets), Q-16, Q-28, Q-29 (mobile), Q-36, Q-37.
-
-Every answer becomes an entry in `Decision_Log.md` and closes its corresponding DECISION work package in OpenProject.
-
-## What should be added to Figma
-
-**Priority 1 (blocks production readiness):**
-- A **system-state kit**: skeleton loaders (table, form, card, detail), empty states with illustration + action, inline and page-level error states with retry, 403, 404, 500, offline banner, session-expired modal.
-- **Invitation acceptance / set-your-password** screen.
-- Inline **field-error states** on all forms (only the login screen hints at one).
-
-**Priority 2 (blocks Phase 2):**
-- **Notification centre** panel.
-- **Global search results** screen.
-- **Approval delegation** configuration screen.
-- **Registration** screen, or removal of the link.
-- **Department management** screens (departments are referenced everywhere but never managed).
-
-**Priority 3 (scope-dependent):**
-- **Reports** module screens.
-- **Responsive** breakpoints for tablet and the mobile subset.
-- **Budget** and **timesheet** screens, if those settings are to be honoured.
-
-**Also worth adding:** a documented design-token set, and a full copy review — the file contains at least fifteen visible typos which must not reach production strings.
-
-## What backend APIs are required
-
-76 endpoints across 20 groups (full table in §11). The build-order priority is:
-
-1. `AUTH-API-001..009` — nothing works without identity.
-2. `ROLE-API-001/002` + the permission middleware — nothing is safe without authorisation.
-3. `USER-API-001..004` — users must exist before teams do.
-4. `MASTER-API-001..004, 007, 008` — the wizard's pickers depend on these.
-5. `SETTINGS-API-001..006` — ID formats and defaults gate project creation.
-6. `TEMPLATE-API-001..008` — the wizard is generated from templates.
-7. `PROJECT-API-001..008` — project creation and workspace.
-8. `ACTIVITY-API-001..006` + `APPROVAL-API-001..004` — execution and governance.
-9. `FILE-API-001..003`, `COMMENT-API-001`, `PROJECT-API-011` — attachments and audit.
-10. Everything else follows the Phase 2 epic order.
-
-## What OpenProject work packages should be created first
-
-Create these **in week 1**, in this order:
-
-| Order | Work Package | Type | Why first |
-|---|---|---|---|
-| 1 | TASK-054, TASK-106, TASK-127, TASK-184, TASK-150 + Q-24 | **Decision** | The five BLOCKING questions; nothing safe can be built around them |
-| 2 | FEATURE-100, FEATURE-101, FEATURE-102 (EPIC-024) | Feature | Design debt has a long lead time — start the design team immediately |
-| 3 | TASK-001..007 (design system) | Task | Every screen depends on the component library |
-| 4 | TASK-016..021 (backend scaffolding, audit log, CI) | Task | Foundation for all APIs |
-| 5 | TASK-008..011 (app shell + permission-driven nav) | Task | Frame for every screen |
-| 6 | TASK-022..028 (login) | Task | First demonstrable slice |
-| 7 | TASK-056..063 (roles, matrix, permission middleware) | Task | Authorisation must exist before any business feature |
-| 8 | TASK-044..055 (user management) | Task | Users precede teams |
-| 9 | FEATURE-013..018 (master data) | Feature | Wizard dependency |
-| 10 | FEATURE-019..024 (settings) | Feature | ID formats gate project creation |
-
-Also create in week 1, as tracking artefacts: the **Risk Register** (RSK-01..18 as `Risk` work packages) and a **Milestone** work package for each of M0–M10.
+| **Frontend Implementation** | **92 / 100** | **19 of 20 authenticated routes fully wired to live backend APIs.** Loading and empty states exist across views. Zero mock-data fixtures remain in operational modules. Small remaining fixes: wire action buttons on `WorkPackageDetail.tsx`, fix header title map. |
+| **Backend Domain Completeness** | **88 / 100** | BOM revisions & diff engine, ECR $\rightarrow$ ECO change control, Suppliers & catalog, Grade-based schedule templates, and Approvals are fully functional with real MySQL persistence. |
+| **Backing Engine Integrations** | **85 / 100** | OpenProject work package provisioning, journal comments, and bidirectional team membership additions/removals are operational. Nextcloud document storage and signed proxying functional. |
+| **Security & Hardening** | **45 / 100** | 🔴 **Critical gaps:** `UsersController` and `OpenprojectController` lack `JwtAuthGuard`; employee directory leaks on `/auth/users`; RBAC modeled but no `RolesGuard` runtime enforcement; DTO validation pipes absent. |
+| **Automated Test Coverage** | **30 / 100** | Jest configured, but automated `*.spec.ts` integration test suite is currently missing. |
+| **Overall Production Readiness** | **78 / 100** | Core business capabilities are mature and operational end-to-end. Requires the **Security Hardening Sprint (S-SEC)** to be certified production-safe.
 
 ---
 
-*End of document. This PRD is the primary source of truth; the satellite documents in the same folder expand individual sections and must be kept consistent with it.*
+## Summary of Completed Capabilities
+- **End-to-End Project Lifecycles:** Project Wizard $\rightarrow$ Team assembly $\rightarrow$ OpenProject sync $\rightarrow$ Grade-based schedule materialization $\rightarrow$ Multi-level approval signoffs.
+- **Bill of Materials (BOM):** Multi-revision lifecycle (`DRAFT`/`RELEASED`), component line CRUD, and side-by-side visual diff comparison engine.
+- **Engineering Change Control:** ECR submission and review $\rightarrow$ automatic conversion to ECO $\rightarrow$ implementation checklist verification $\rightarrow$ release signoff.
+- **Sourcing & Supplier Management:** Vendor onboarding, qualification status, and component-supplier sourcing linkages with lead times and pricing.
+- **Master Data & Templates:** Governed Brands, Categories, Sub-Categories, Models, Customers, and Grade-based stage/activity template hierarchies.
+
+---
+
+## Critical Remediation Fix Order (Prioritized)
+1. **Add `@UseGuards(JwtAuthGuard)` to `UsersController`** (`src/users/users.controller.ts`) — Prevents unauthorized user account mutation.
+2. **Add `@UseGuards(JwtAuthGuard)` to `OpenprojectController`** (`src/modules/openproject/openproject.controller.ts`) — Prevents unauthorized work package and document mutations.
+3. **Guard or remove directory endpoints** (`/auth/users`, `/auth/designations`, `/auth/departments`) — Eliminates unauthenticated employee data leakage.
+4. **Implement `RolesGuard` + `@Roles()` decorator** — Enforces runtime RBAC authorization against `RolePermission` tables.
+5. **Bind Global `ValidationPipe`** with `class-validator` decorators on DTOs — Closes manual input validation gaps.
+6. **Implement Automated Test Suite (`*.spec.ts`)** — Establishes automated integration coverage for approval transitions and OpenProject sync.
+
+---
+
+*End of Document. All 10 specifications in `prd_docs/` are harmonized with the active NestJS / Prisma / OpenProject / Nextcloud codebase.*

@@ -1,221 +1,140 @@
-# User Flows — Isler
-**Version:** 1.0 · 20 Aug 2026 · **Parent:** `PRODUCT-REQUIREMENTS-DOCUMENT.md` §7
-
-Sixteen journeys (JRN-01 … JRN-16) are specified in full in the PRD. This document adds the flow diagrams, the state machines and the cross-journey interaction rules.
+# User Flows & System Lifecycles — Isler PLM
+**Version:** 2.0 · Updated September 2026 · **Parent:** `PRODUCT-REQUIREMENTS-DOCUMENT.md` §7  
+**Architecture Context:** Next.js Frontend + NestJS/Prisma Backend + OpenProject Execution + Nextcloud DMS.  
+**Reconciliation Reference:** [`PROJECT-AUDIT.md`](file:///f:/PLM/PROJECT-AUDIT.md) and [`ACTIVITY_REVISION_MANAGEMENT_SPECIFICATION.md`](file:///f:/PLM/ACTIVITY_REVISION_MANAGEMENT_SPECIFICATION.md).
 
 ---
 
-## 1. Primary flow — RFQ to executing project
+## 1. Primary Flow: Customer RFQ to Executing Project
 
-```
-Login (SCR-001)
-  └─> Dashboard (SCR-050)
-        └─> Projects (SCR-060)
-              └─> Create New Project
-                    ├─ Step 1  Details      (SCR-020)  ── RFQ upload (SCR-021 → SCR-022)
-                    ├─ Step 2  Teams        (SCR-024)  ── member picker (SCR-025/027)
-                    ├─ Step 3  Schedule     (SCR-028)  ── generated from template × grade
-                    ├─ Step 4  Timeline     (SCR-032)
-                    └─ Step 5  Approval     (SCR-034 → SCR-035)
-                          └─> Submit for Approval (SCR-037)
-                                └─> Project List + toast (SCR-040)   status = Under Approval
-                                      └─> Approver journey (SCR-120 → SCR-124)
-                                            ├─ Approve (SCR-057) ─> next level or ACTIVE
-                                            └─ Reject  (SCR-058) ─> back to PM for correction
-                                                  └─> project ACTIVE
-                                                        └─> Schedule (SCR-072)
-                                                              └─> Activity (SCR-090)
-                                                                    ├─ sub-activities (SCR-093)
-                                                                    ├─ evaluation (SCR-109 → SCR-112)
-                                                                    ├─ activity approval (SCR-100 → SCR-104)
-                                                                    └─ Complete (SCR-095) ─> successor auto-starts (SCR-096)
-```
+```mermaid
+sequenceDiagram
+    autonumber
+    actor PM as Project Manager
+    participant UI as Next.js Wizard
+    participant API as NestJS Backend
+    participant OP as OpenProject Engine
+    participant NC as Nextcloud DMS
+    participant DB as MySQL (Prisma)
 
-## 2. Project status state machine `INFERRED — requires sign-off (Q-03, Q-24)`
+    PM->>UI: 1. Enter Project Header Details (Name, Customer, Grade)
+    UI->>NC: Upload Customer RFQ document
+    NC-->>UI: Store document & return path
+    UI->>API: POST /projects (Save header + RFQ)
+    API->>DB: Persist Project record (PRJ-xxxxx)
 
-```
-        ┌──────────────┐
-        │    Draft     │  (default status, System Settings)
-        └──────┬───────┘
-               │ wizard in progress
-               v
-     ┌───────────────────┐
-     │ Under Registration│
-     └──────┬────────────┘
-            │ Submit for Approval
-            v
-     ┌───────────────────┐   reject    ┌──────────────────┐
-     │  Under Approval   │────────────>│ Rejected / back  │
-     └──────┬────────────┘             │ to Under Reg.    │
-            │ all levels approved      └──────────────────┘
-            v
-     ┌───────────────────┐
-     │    On Track       │<────────────┐
-     └──┬────┬───────┬───┘             │ delay cleared
-        │    │       │ past threshold  │
-        │    │       v                 │
-        │    │  ┌──────────┐───────────┘
-        │    │  │  Delay   │
-        │    │  └──────────┘
-        │    │ hold
-        │    v
-        │ ┌──────────┐  resume
-        │ │ On Hold  │──────────> On Track
-        │ └──────────┘
-        │ drop requested + approved
-        v
-   ┌──────────┐            ┌────────────┐
-   │ Dropped  │            │ Completed  │──> archived after N days
-   └──────────┘            └────────────┘
-                                 ^
-                                 │ all mandatory activities complete
-                                 └── reopen (if Allow Project Reopening)
+    PM->>UI: 2. Assemble Team Members
+    UI->>API: POST /projects/:id/team
+    API->>OP: Synchronize team members & resolve role hrefs
+    API->>DB: Persist ProjectMember records
+
+    PM->>UI: 3. Select Development Grade (e.g. Grade 3)
+    UI->>API: POST /projects/:id/schedule/generate
+    API->>DB: Query StageTemplate, ActivityTemplate & GradeActivity
+    API->>OP: Provision Work Packages (Phases, Tasks, Dates)
+    API->>DB: Persist schedule task records
+
+    PM->>UI: 4. Review Timeline & Gantt
+    UI->>OP: GET /openproject/work-packages (Render Gantt)
+
+    PM->>UI: 5. Configure Approvers & Submit
+    UI->>API: POST /projects/:id/approvals
+    API->>DB: Create ApprovalRequest (Status: UNDER_APPROVAL)
+    API-->>PM: Show submission confirmation toast
 ```
 
-**Unresolved:** the relationship between `Under Approved` (seen in the Project List) and `On Track`. Likely `Under Approved` is a transient post-approval state before execution begins. **Confirm — Q-03.**
+---
 
-## 3. Activity status state machine `INFERRED`
+## 2. Project State Machine
 
-```
-  To-Do ──start──> In Progress ──send for approval──> Pending Approval
-    ^                  │                                   │
-    │                  │ all preconditions met             │ approved
-    │                  v                                   v
-    │             ┌──────────┐<───────────────────────────┘
-    │             │ Completed│
-    │             └────┬─────┘
-    │                  │ Admin reopen (with reason)
-    └──────────────────┘
-  Any state ──past due──> visually flagged Delay (status overlay, not a separate state)
-  Any state ──delete──> soft-deleted ──restore──> previous state
-```
-
-**Precondition set for To-Do → Completed (BR-004/006, FR-033):**
-1. All mandatory sub-activities complete
-2. All required documents attached
-3. Completion comment present (if setting enabled)
-4. No outstanding approval on the activity
-5. Predecessor activity complete
-
-**Post-condition:** successor activity transitions to started and its owner is notified (BR-005).
-
-## 4. Approval state machine `BLOCKING — Q-03`
-
-```
-                 submit
-   [none] ─────────────────> PENDING (Level 1 active)
-                                │
-          ┌─────────────────────┼──────────────────────┐
-          │ required approvers  │ any approver rejects │
-          │ at level n approve  │                      │
-          v                     │                      v
-   more levels? ── yes ──> Level n+1 active        REJECTED
-          │                                            │
-          no                                           │ submitter corrects
-          v                                            v
-      APPROVED                                    resubmit → PENDING (new round)
+```mermaid
+stateDiagram-v2
+    [*] --> DRAFT: Project initialized in Wizard
+    DRAFT --> UNDER_REGISTRATION: Step 1 submitted
+    UNDER_REGISTRATION --> UNDER_APPROVAL: Submitted for multi-level approval
+    UNDER_APPROVAL --> ON_TRACK: All approval levels approved
+    UNDER_APPROVAL --> UNDER_REGISTRATION: Any level rejects (Requires PM correction)
+    
+    ON_TRACK --> DELAY: Slippage exceeds threshold setting
+    DELAY --> ON_TRACK: Schedule adjusted / revision approved
+    ON_TRACK --> ON_HOLD: Project put on hold
+    ON_HOLD --> ON_TRACK: Project resumed
+    
+    ON_TRACK --> DROPPED: Drop requested & approved by Admin
+    ON_TRACK --> COMPLETED: All mandatory activities complete
+    COMPLETED --> [*]
 ```
 
-**Parallel mode** (`Allow Parallel Approval` = on): all levels activate simultaneously; the request is APPROVED when every level's required-approver count is satisfied.
+---
 
-**Open sub-questions:**
-- On rejection at Level 2, are Level 1 approvals retained on resubmission, or reset? *(assumption: reset — new round)*
-- Can an Admin replace an approver at a level that is already partially approved? *(design implies yes — SCR-257)*
-- Does an auto-escalation change the approver, or only notify someone? *(Q-25)*
-
-## 5. Approval subjects
-
-The same engine serves four subject types — this is why it must be built generically:
-
-| Subject | Trigger screen | Levels source | Outcome on approve |
-|---|---|---|---|
-| Project | SCR-037 Submit for Approval | Approval Template + PM's selection | Project becomes active; schedule baseline locked |
-| Activity | SCR-098 Send For Approval | Owner's selection at SCR-100 | Activity may be completed |
-| Schedule Revision | SCR-141 | PM's selection at SCR-134 | Revised schedule becomes the new baseline |
-| Project Drop | SCR-062 Submit Request | `TBD` | Project status → Dropped |
-
-## 6. Revision flow
+## 3. Bill of Materials (BOM) Lifecycle & Compare Flow
 
 ```
-Approved schedule (baseline vN)
-   └─ Request revision
-        └─ "Are you sure you want revision?" (SCR-132)
-             └─ Editable draft (SCR-133)          ← baseline vN untouched
-                  └─ Choose approvers + justification (SCR-134/135)
-                       └─ Submit (SCR-141) → toast (SCR-136)
-                            ├─ Approved (SCR-138) ─> baseline becomes vN+1, history updated
-                            └─ Rejected (SCR-078) ─> baseline stays vN, draft archived
+1. Create Revision Header (DRAFT)
+   └─> Add Component Lines (Part Number, Quantity, UOM, Find No.)
+         └─> Assign Sourced Suppliers (Lead Time, Unit Cost)
+               └─> Submit for Signoff
+                     ├─> Transition Status to RELEASED (Baseline locked)
+                     └─> Subsequent Changes Require "New Revision" (Rev 2)
+                           └─> Visual Diff Engine (/bom/compare)
+                                 ├─ Added Lines (Green)
+                                 ├─ Removed Lines (Red)
+                                 └─ Modified Quantities / Sourcing (Yellow)
 ```
 
-## 7. Admin intervention flows — common shape
+---
 
-Every governance action follows an identical five-step pattern. Build it once as a reusable interaction:
+## 4. Engineering Change Control (ECR $\rightarrow$ ECO) Flow
 
-```
-1. Row action menu on a table
-2. Full-page form: read-only context + New value picker + mandatory Reason textarea
-3. Confirmation modal
-4. Success toast
-5. Persistent annotation on the affected row ("Replaced By Admin") + audit entry
-```
-
-| Intervention | Form | Confirm | Annotation |
-|---|---|---|---|
-| Change Project Manager | SCR-243 | SCR-244 | project owner changes; audit |
-| Replace Team Member | SCR-252 | SCR-253 | SCR-248 "Replaced By Admin" |
-| Replace Approver | SCR-254 | SCR-253 | SCR-257 "Replaced By Admin" |
-| Reopen Activity | SCR-258 | SCR-259 | activity status change; audit |
-| Restore Activity | SCR-250 (bulk) | SCR-251 | rows restored; audit |
-
-## 8. Import flow — common shape (5 entities)
-
-```
-List screen ──"Import X"──> Upload (dropzone, XLSX/CSV ≤25 MB, Download Import Template)
-                                 └─"Validate X"──> Validation result
-                                                     │ summary: "N of M previewed rows valid · K require attention"
-                                                     │ per-row Status = Valid | Invalid, Error = human-readable
-                                                     ├─"Reupload" ──> back to Upload
-                                                     └─"Import X" ──> Success modal ──> List refreshed
+```mermaid
+flowchart TD
+    A[Engineer identifies change need] --> B[Create ECR: Title, Reason, Justification]
+    B --> C[Submit ECR for Engineering Review]
+    C --> D{Review Board Decision}
+    D -- Rejected --> E[ECR Status: REJECTED with comments]
+    D -- Approved --> F[ECR Status: APPROVED]
+    F --> G[Click 'Convert to ECO']
+    G --> H[System auto-generates linked ECO in PENDING status]
+    H --> I[Assign Implementation Checklist: Tooling, Drawings, ERP, QA]
+    I --> J[Checklist items completed and verified]
+    J --> K[Click 'Complete ECO']
+    K --> L[ECO Status: RELEASED; changes live in production]
 ```
 
-Applies to: Users (SCR-156→157), Brands (193→204), Product Category (196→205), Product Sub-Category (199→206), Models (202→207).
+---
 
-**Confirmed error strings:** "Department not found", "Brand code missing", "Code is required", "Brand is required", "Product category is required".
+## 5. Schedule & Activity Revision Management Flow
+*(Per `ACTIVITY_REVISION_MANAGEMENT_SPECIFICATION.md`)*
 
-## 9. Ticket lifecycle
+1. **Trigger Revision:** Project Manager requests schedule revision on an active project (`POST /projects/:projectId/schedule-revisions`).
+2. **Snapshot Creation:** System freezes current schedule state into a baseline snapshot (`ScheduleRevision`).
+3. **Draft Adjustments:** Project Manager modifies dates, durations, or dependencies in preview mode (`/schedule-preview`).
+4. **Change Inspection:** Field-by-field diff engine compares proposed schedule with current baseline (`/schedule-revisions/compare`).
+5. **Approval Routing:** Multi-level approvers review changes and vote (`/revision-approvals/:approvalId/decide`).
+6. **Baseline Promotion:** Upon final level approval, the new schedule is committed to live OpenProject work packages and becomes the active baseline.
 
+---
+
+## 6. OpenProject Team Synchronization Flow
+
+1. **Member Addition:**
+   - PM assigns user with a project role (`Thermal/CFD Engineer`, `Lead`, `PM`).
+   - Backend calls OpenProject API v3: `resolveMemberRoleHref` resolves the OpenProject role.
+   - User is provisioned as an OpenProject project member.
+2. **Member Removal:**
+   - PM removes team member from the roster.
+   - Backend triggers `removeProjectMembership()` in `openproject.service.ts`.
+   - OpenProject removes project membership, maintaining clean synchronization.
+
+---
+
+## 7. Admin Governance Interventions Flow
+
+All administrative interventions adhere to a standardized 5-step pattern:
 ```
-Raise Ticket (SCR-282)
-   └─> OPEN (SCR-283)
-         ├─ comment ──> IN PROGRESS (SCR-284)
-         │                 ├─ Resolve (SCR-288/290) ──> RESOLVED (SCR-285)
-         │                 └─ Escalate (SCR-289: Escalated To + Reason) ──> ESCALATED (SCR-286)
-         │                                                                     └─ Resolve ──> RESOLVED
-         └─ Escalate directly ──> ESCALATED
+1. Admin opens Project Oversight Table (/admin)
+2. Selects action menu (Change PM, Replace Team Member, Reopen Activity, Restore Activity)
+3. Fills modal with new assignee/date + MANDATORY justification reason
+4. Confirms action in confirmation prompt
+5. Backend updates DB, records AuditEvent, and annotates row with "Replaced By Admin"
 ```
-
-Event timeline entries confirmed in the design: *Ticket created by X → Admin View the ticket → Admin Started working on the issue → Ticket resolved by Admin*.
-
-## 10. Cross-journey interaction rules
-
-| Rule | Effect |
-|---|---|
-| A project cannot be edited structurally while an approval is pending | Revision flow becomes the only route |
-| An activity cannot be completed while its approval is pending | SCR-097 blocks it |
-| Replacing a team member should reassign their open activities | `Q-30 — confirm` |
-| Reopening an activity affects successors already started | `Q-32 — confirm` |
-| Deleting master data referenced by a project | Must be blocked or soft-deactivated (BR-027) |
-| Editing a template while projects are live | Must not mutate them (BR-028, Q-02) |
-| A user deactivated mid-project | Their assignments must remain visible and be reassignable |
-
-## 11. Notification triggers mapped to flows
-
-| Event | Fired from | Recipients |
-|---|---|---|
-| New Project Assigned | Project created / PM changed | New PM, team members |
-| New Task Assigned | Schedule generated; activity reassigned | Activity owner |
-| Task Overdue | Nightly overdue job | Owner, PM, escalation path |
-| Approval Requested | Project/Activity/Revision/Drop submitted | Active-level approvers |
-| Project Approved | Final level approves | Submitter, team |
-| Project Rejected | Any level rejects | Submitter |
-| Budget Threshold Reached | `TBD — no budget data model` | PM, CXO |

@@ -1,182 +1,324 @@
-# API Requirements — Isler
-**Version:** 1.0 · 20 Aug 2026 · **Parent:** `PRODUCT-REQUIREMENTS-DOCUMENT.md` §11
+# API Requirements & Technical Endpoint Specification — Isler PLM
+**Version:** 2.0 · Updated September 2026 · **Parent:** `PRODUCT-REQUIREMENTS-DOCUMENT.md` §11  
+**Architecture Context:** NestJS (Node.js/TypeScript) REST API with Prisma ORM on MySQL (`plm_db`), integrated with OpenProject (work packages, schedule execution, project membership) and Nextcloud (DMS, CAD, and document storage).
 
-**Status of every endpoint below: `PROPOSED`.** No API is confirmed to exist; all are inferred from the Figma screens and the flows they imply. Nothing here should be treated as an existing contract.
-
----
-
-## 1. Conventions
-
-| Aspect | Standard |
-|---|---|
-| Base path | `/api` |
-| Auth | `Authorization: Bearer <access token>` on all endpoints except the public auth set |
-| Content type | `application/json`; `multipart/form-data` for uploads |
-| List parameters | `?page=1&pageSize=10&search=&sort=field:asc&filter[status]=` |
-| List response | `{ data: [...], meta: { page, pageSize, total, totalPages } }` |
-| Errors | `{ error: { code, message, fields?: { field: message } } }` with the correct HTTP status |
-| Status codes | 200, 201, 202, 204, 400 validation, 401 unauthenticated, 403 unauthorised, 404, 409 conflict, 413 too large, 422 business-rule failure, 429 rate limited, 500 |
-| Idempotency | `Idempotency-Key` header required on submit/commit/decide endpoints |
-| Concurrency | `If-Match` / version field on update endpoints (optimistic locking) |
-| Dates | ISO-8601 with offset; the server stores UTC, the client renders in the org time zone |
-| Pagination default | pageSize 10, matching the design's "Show 10 Entries" |
+> [!NOTE]
+> **Status:** **ACTIVE / IMPLEMENTED**. Replaces the previous hypothetical 76-endpoint proposal with the verified runtime API contracts extracted directly from `backend/src/` controllers and services. Audit findings from `PROJECT-AUDIT.md` are annotated where security gaps or stubs exist.
 
 ---
 
-## 2. Endpoint register
+## 1. Conventions & Standards
 
-The full 76-endpoint table (API ID, Module, Method, Endpoint, Purpose, Request, Response, Auth, Status) is in **PRD §11**. This document expands the contracts that carry the most risk.
-
-### Group index
-
-| Group | IDs | Count |
+| Aspect | Standard | Codebase Implementation |
 |---|---|---|
-| Authentication | AUTH-API-001..009 | 9 |
-| Users | USER-API-001..009 | 9 |
-| Roles | ROLE-API-001..002 | 2 |
-| Master data | MASTER-API-001..008 | 8 |
-| Templates | TEMPLATE-API-001..008 | 8 |
-| Projects | PROJECT-API-001..012 | 12 |
-| Activities | ACTIVITY-API-001..008 | 8 |
-| Evaluation | EVAL-API-001..003 | 3 |
-| Approvals | APPROVAL-API-001..006 | 6 |
-| Revisions | REVISION-API-001..004 | 4 |
-| Admin governance | ADMIN-API-001..002 | 2 |
-| Tickets | TICKET-API-001..006 | 6 |
-| Settings | SETTINGS-API-001..006 | 6 |
-| Files & comments | FILE-API-001..003, COMMENT-API-001 | 4 |
-| Notifications | NOTIF-API-001..002 | 2 |
-| Dashboards & search | DASH-API-001..003, SEARCH-API-001 | 4 |
-| Reports | REPORT-API-001 | TBD |
+| **Base Path** | `/api` (or direct module prefix on port 3001) | Handled by NestJS controllers (`@Controller('...')`) |
+| **Authentication** | `Authorization: Bearer <jwt_access_token>` | Handled by `JwtAuthGuard` (`src/auth/guards/jwt-auth.guard.ts`) |
+| **Payload Format** | `application/json`; `multipart/form-data` for file uploads | `Multer` configured for file uploads to Nextcloud storage |
+| **Primary Keys** | UUID v4 strings (`@id @default(uuid())`) | Standard across all Prisma models in `schema.prisma` |
+| **Date Format** | ISO-8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`) | Stored in MySQL `DATETIME(3)` with UTC offsets |
+| **Pagination** | `?page=1&pageSize=10&search=&status=` | Query parameters mapped in service pagination logic |
+| **Error Handling** | `{ statusCode: number, message: string | string[], error: string }` | NestJS standard `HttpException` response format |
 
 ---
 
-## 3. High-risk contracts expanded
+## 2. Comprehensive Endpoint Register by Module
 
-### TEMPLATE-API-004 — Resolve the schedule template for a grade
-`GET /api/templates/schedule?grade=Grade%203&version=<optional>`
+### 2.1 Authentication (`src/auth/auth.controller.ts`)
+Base path: `/auth`
 
-The single most important read in the product: it produces the work breakdown a project is created from.
-
-```jsonc
-{
-  "templateVersion": 3,
-  "grade": "Grade 3",
-  "stages": [
-    {
-      "id": "stg_01", "name": "Proposal Stage", "order": 1,
-      "activities": [
-        {
-          "id": "atpl_001", "code": "MT-001", "name": "Project Plan",
-          "ownerRoleId": "role_pm", "ownerRoleName": "Project Manager",
-          "durationDays": 12,
-          "previousActivityId": null,
-          "isMandatory": true,
-          "grades": ["Grade 1","Grade 2","Grade 3","Grade 4"],
-          "subActivities": [
-            { "id": "stpl_001", "name": "Define Project Scope", "ownerRoleId": "role_pm",
-              "durationDays": 3, "isMandatory": true, "referenceDocumentId": "file_123" }
-          ]
-        }
-      ]
-    }
-  ]
-}
-```
-**Contract notes:** must return stages in `order`; must exclude activities whose `grades` array omits the requested grade; must resolve `previousActivityId` only to activities also present in the filtered result, or the dependency graph will contain dangling references. **This edge case is currently undefined — see Q-05.**
-
-### PROJECT-API-005 — Submit a project for approval
-`POST /api/projects/{id}/submit`
-
-Transactional; all-or-nothing:
-1. Validate every wizard step server-side (do not trust the client's step gating).
-2. Persist the schedule baseline snapshot.
-3. Set status to `Under Approval`.
-4. Create the approval request with its levels.
-5. Activate Level 1 (or all levels in parallel mode).
-6. Enqueue notifications.
-
-Returns `409` if the project is not in a submittable state, `422` with a per-step field map if validation fails.
-
-### ACTIVITY-API-004 — Complete an activity
-`POST /api/activities/{id}/complete` · body `{ "comment": "..." }`
-
-Enforces all five preconditions (BR-004, BR-006, FR-033) and returns the affected successor so the client can update the schedule without a refetch:
-
-```jsonc
-{
-  "activity": { "id": "act_12", "status": "Completed", "completionDate": "2026-07-12", "completedBy": "usr_9" },
-  "successors": [ { "id": "act_13", "status": "In Progress", "startDate": "2026-07-13", "ownerId": "usr_4" } ],
-  "stageClosed": false
-}
-```
-Failure returns `422` with a machine-readable reason: `MANDATORY_SUBACTIVITY_INCOMPLETE`, `REQUIRED_DOCUMENT_MISSING`, `COMPLETION_COMMENT_REQUIRED`, `APPROVAL_PENDING`, `PREDECESSOR_INCOMPLETE`.
-
-### APPROVAL-API-001 / -003 — The generic approval engine
-
-One engine, four subject types (`Project`, `Activity`, `Revision`, `ProjectDrop`).
-
-`POST /api/approvals`
-```jsonc
-{
-  "subjectType": "Project", "subjectId": "prj_001", "mode": "Sequential",
-  "levels": [
-    { "levelNo": 1, "requiredApprovers": 2,
-      "approvers": [ { "userId": "usr_23", "comment": "" }, { "userId": "usr_24" } ] },
-    { "levelNo": 2, "requiredApprovers": 1, "approvers": [ { "userId": "usr_28" } ] }
-  ]
-}
-```
-
-`POST /api/approvals/{id}/decide`
-```jsonc
-{ "decision": "Approved" | "Rejected", "comment": "Budget verified and aligned with Q3 targets" }
-```
-Returns the updated request including which level is now active. Must be idempotent, must verify the caller is a named approver on the **active** level (not merely a role holder — see Q-34), and must reject without a comment when `Require Comment on Rejection` is enabled.
-
-### USER-API-005 / -006 and MASTER-API-005 / -006 — Two-phase import
-
-`POST /api/{scope}/import/validate` (multipart) returns an `importId`, a summary and per-row verdicts:
-```jsonc
-{
-  "importId": "imp_88",
-  "summary": { "total": 45, "valid": 40, "invalid": 5 },
-  "rows": [
-    { "rowNo": 5, "status": "Invalid", "error": "Department not found",
-      "data": { "employeeId": "EMP-00005", "email": "vikram@domain.com" } }
-  ],
-  "expiresAt": "2026-08-20T12:00:00+05:30"
-}
-```
-`POST /api/{scope}/import/commit` with `{ "importId": "imp_88" }` returns `{ "created": 40, "skipped": 5 }`.
-
-**Undefined:** whether commit is partial or all-or-nothing (Q-18). Build behind a configuration flag until decided.
-
-### USER-API-008 — One-time password
-`POST /api/users/{id}/temp-password`
-
-**This endpoint replaces the "Reveal Password" screen (SCR-160).** It generates a new random password, stores only its hash, sets `mustChangePassword = true`, and returns the plaintext exactly once in the response body. The plaintext is never retrievable again and never logged. See RSK-01 / Q-01.
+| Method | Endpoint | Auth | Purpose & Business Logic |
+|---|---|---|---|
+| `POST` | `/auth/login` | Public | Validates user credentials (`email`, `password`), returns `{ access_token, refresh_token, user }`. |
+| `POST` | `/auth/refresh` | Public | Exchanges a valid refresh token for a new access token. |
+| `POST` | `/auth/register` | Public | Self-registration endpoint for onboarding new team members. |
+| `POST` | `/auth/forgot-password`| Public | Initiates password reset flow, sends OTP / reset email. |
+| `POST` | `/auth/reset-password` | Public | Validates reset token/OTP and sets new hashed password. |
+| `GET` | `/auth/users` | 🔴 *Public* | *Security Audit Gap:* Leaks employee directory (name, email, employee ID, department). Should be removed or guarded. |
+| `GET` | `/auth/designations` | 🔴 *Public* | Returns list of company designations. |
+| `GET` | `/auth/departments` | 🔴 *Public* | Returns list of company departments. |
 
 ---
 
-## 4. Endpoints that cannot be specified yet
+### 2.2 Users & Organization Management (`src/users/users.controller.ts`)
+Base path: `/users`  
+> [!WARNING]
+> **Security Audit Finding:** `UsersController` currently lacks the `@UseGuards(JwtAuthGuard)` decorator. Securing this controller is priority #1.
 
-| API | Blocker |
-|---|---|
-| `SEARCH-API-001` | Search scope, grouping and ranking undefined (Q-12) |
-| `REPORT-API-001` | Reports module entirely undefined (Q-11) |
-| Dashboard KPI endpoints | No internal data source for market/financial widgets (Q-13) |
-| Budget endpoints | No budget data model (Q-14) |
-| Timesheet endpoints | No timesheet feature (Q-15) |
-| `APPROVAL-API-006` delegation | No design; ownership of the setting undecided (Q-26) |
+| Method | Endpoint | Guard | Purpose & Business Logic |
+|---|---|---|---|
+| `GET` | `/users` | None ⚠️ | Returns paginated list of all users, filtered by department, designation, or active status. |
+| `GET` | `/users/organizations` | None ⚠️ | Returns tenant organization metadata and settings. |
+| `GET` | `/users/roles` | None ⚠️ | Returns available platform roles (`Admin`, `CXO`, `Project Manager`, `Project Lead`, `Engineer`). |
+| `GET` | `/users/next-employee-id` | None ⚠️ | Generates next auto-incremented employee code (`EMP-xxxxx`). |
+| `POST` | `/users/sync-to-openproject` | None ⚠️ | Provisions unlinked local users into OpenProject via OpenProject API v3. |
+| `GET` | `/users/:id` | None ⚠️ | Retrieves single user profile with assigned roles and department. |
+| `POST` | `/users` | None ⚠️ | Creates a new user record with hashed password and role assignments. |
+| `PATCH` | `/users/:id` | None ⚠️ | Updates user profile, contact info, department, designation, or roles. |
+| `DELETE` | `/users/:id` | None ⚠️ | Soft-deletes / deactivates user (`status = INACTIVE`). |
 
 ---
 
-## 5. Cross-cutting API requirements
+### 2.3 Projects & Schedule Execution (`src/projects/projects.controller.ts`)
+Base path: `/projects`  
+Protected by: `@UseGuards(JwtAuthGuard)`
 
-- **Authorisation on every call.** Resolve the caller's role matrix server-side and additionally apply record-level scoping (Q-08). Hiding UI is not access control.
-- **Rate limiting** on `AUTH-API-001/004/005/007` and all import endpoints.
-- **Audit emission.** Every mutating endpoint writes an audit record: actor, action, subject, before/after, reason (where the UI collects one).
-- **File handling.** MIME sniffing, size caps (25 MB documents, 2 MB logo), AV scan on ingest, signed time-limited download URLs, storage outside the web root.
-- **Sequence generation.** Entity codes must be generated inside the same transaction as the record, using a concurrency-safe sequence, honouring the configured prefix, start value and padding.
-- **OpenAPI.** Publish a specification from day one and contract-test the frontend against it.
+| Method | Endpoint | Purpose & Business Logic |
+|---|---|---|
+| `GET` | `/projects` | Lists projects with filters (`status`, `grade`, `search`). Computes progress % and date boundaries. |
+| `GET` | `/projects/metadata` | Returns wizard dropdown metadata (brands, categories, models, grades, customers, PM users). |
+| `POST` | `/projects/sync` | Triggers bidirectional synchronization between OpenProject work packages and PLM project tasks. |
+| `GET` | `/projects/pending` | Returns projects currently awaiting approval by the authenticated user. |
+| `GET` | `/projects/metrics` | Returns executive KPI counts. *(Audit note: Contains mixed DB aggregates with hardcoded market metrics).* |
+| `GET` | `/projects/my-work` | Returns tasks, activities, and approvals assigned to the current user. |
+| `GET` | `/projects/:id` | Fetches complete project details: metadata, brand/category, team members, and OpenProject links. |
+| `POST` | `/projects` | Creates project header record (Step 1 of Wizard). Assigns `PRJ-xxxxx` code. |
+| `PATCH` | `/projects/:id` | Updates project details, description, or target dates. |
+| `DELETE` | `/projects/:id` | Soft-deletes project and cascades soft delete to tasks and risks. |
+| `PATCH` | `/projects/:id/status` | Transitions project status (`DRAFT`, `UNDER_APPROVAL`, `ON_TRACK`, `DELAY`, `COMPLETED`, `DROPPED`). |
+| `POST` | `/projects/:id/team` | Saves project team members. **Syncs additions and removals directly with OpenProject memberships**. |
+| `GET` | `/projects/:id/team` | Returns team roster mapped by project role (`Project Manager`, `Lead`, `Engineers`). |
+| `GET` | `/projects/:id/required-roles` | Returns list of mandatory roles required by the project's development grade. |
+| `POST` | `/projects/:id/schedule/generate`| **Core schedule engine**: Materializes full work breakdown structure from `StageTemplate` / `ActivityTemplate` keyed to product grade and provisions OpenProject work packages. |
+| `GET` | `/projects/:id/schedule` | ⚠️ *Dead Stub:* Returns `[]`. Real schedule is queried via `/openproject/work-packages`. |
+| `POST` | `/projects/:id/schedule` | ⚠️ *Dead Stub:* Returns `[]`. Replaced by `/schedule/generate`. |
+| `GET` | `/projects/:id/approvals` | Returns approval chain and history for the project. |
+| `POST` | `/projects/:id/approvals` | Submits project for multi-level approval routing. |
+| `GET` | `/projects/approvals/my` | Returns all pending approval requests assigned to the logged-in user. |
+| `POST` | `/projects/approvals/:decisionId/decide` | Submits decision (`APPROVED` or `REJECTED`) with comments for a specific level. |
+| `GET` | `/projects/:id/files` | Lists project files and attachments stored in Nextcloud. |
+| `GET` | `/projects/:id/logs` | Returns project audit log and activity timeline events. |
+| `POST` | `/projects/:id/documents` | Uploads project-level document to Nextcloud and registers `ProjectDocument` record. |
+| `DELETE` | `/projects/:id/documents/:docId`| Deletes project document from Nextcloud and database. |
+
+---
+
+### 2.4 Templates & Grade-Based Schedule Configuration (`src/modules/templates/templates.controller.ts`)
+Base path: `/templates`  
+Protected by: `@UseGuards(JwtAuthGuard)`
+
+| Method | Endpoint | Purpose & Business Logic |
+|---|---|---|
+| `GET` | `/templates/schedule` | Resolves schedule template for a specific grade (`?grade=Grade 1..5`). Returns stages, activities, and sub-activities. |
+| `GET` | `/templates/stages` | Returns all stage templates with child activity templates. |
+| `POST` | `/templates/stages` | Creates a new stage template (e.g. "Proposal Stage", "Sample PO Stage"). |
+| `PATCH` | `/templates/stages/:id` | Updates stage template title, order, or description. |
+| `DELETE` | `/templates/stages/:id` | Deletes stage template. |
+| `POST` | `/templates/stages/:stageId/activities` | Adds an activity template under a stage with duration, role, and grade applicability. |
+| `PATCH` | `/templates/activities/:id` | Updates activity template name, duration, owner role, or grade associations. |
+| `DELETE` | `/templates/activities/:id` | Deletes activity template. |
+| `POST` | `/templates/activities/:activityId/sub-activities` | Adds sub-activity template under an activity. |
+| `PATCH` | `/templates/sub-activities/:id` | Updates sub-activity template parameters. |
+| `DELETE` | `/templates/sub-activities/:id` | Deletes sub-activity template. |
+
+---
+
+### 2.5 OpenProject Integration & Proxy (`src/modules/openproject/openproject.controller.ts`)
+Base path: `/openproject`  
+> [!WARNING]
+> **Security Audit Finding:** `OpenprojectController` routes currently have no auth guard. Anyone can mutate work packages or access documents. Needs `@UseGuards(JwtAuthGuard)`.
+
+| Method | Endpoint | Purpose & Business Logic |
+|---|---|---|
+| `GET` | `/openproject/projects` | Lists synchronized projects from OpenProject instance. |
+| `GET` | `/openproject/projects/:id` | Fetches single OpenProject project representation. |
+| `GET` | `/openproject/work-packages` | Fetches work packages for a project with status, dates, and assignee. |
+| `POST` | `/openproject/work-packages` | Creates an individual work package in OpenProject. |
+| `PATCH` | `/openproject/work-packages/bulk-update` | Updates multiple work packages (dates, assignees, progress) in a single batch. |
+| `GET` | `/openproject/work-packages/:id` | Fetches single work package details, hierarchy, and custom fields. |
+| `PATCH` | `/openproject/work-packages/:id` | Updates work package status, progress, start/due dates, or description. |
+| `DELETE` | `/openproject/work-packages/:id` | Deletes work package in OpenProject. |
+| `GET` | `/openproject/statuses` | Retrieves OpenProject status options (`New`, `In Progress`, `Closed`, etc.). |
+| `GET` | `/openproject/priorities` | Retrieves OpenProject priority dictionary. |
+| `GET` | `/openproject/types` | Retrieves work package types (`Milestone`, `Phase`, `Task`). |
+| `GET` | `/openproject/users` | Retrieves OpenProject user directory for assignment matching. |
+| `GET` | `/openproject/work-packages/:parentId/sub-documents` | Lists attachments linked to child work packages. |
+| `POST` | `/openproject/work-packages/:wpId/documents` | Uploads attachment to Nextcloud folder linked to work package. |
+| `DELETE` | `/openproject/documents/:docId` | Removes work package document from Nextcloud and link table. |
+| `GET` | `/openproject/work-packages/:wpId/comments` | Fetches activity log and comments from OpenProject work package journal. |
+| `POST` | `/openproject/work-packages/:wpId/comments` | Adds user comment to work package journal in OpenProject. |
+| `GET` | `/openproject/work-packages/:wpId/template` | Returns activity template details associated with work package. |
+| `POST` | `/openproject/work-packages/:wpId/template` | Binds work package to template specification. |
+
+---
+
+### 2.6 Schedule & Activity Revisions (`src/modules/schedule-revisions/schedule-revisions.controller.ts`)
+Base paths: `/projects/:projectId/...`, `/schedule-revisions/...`, `/activities/:activityId/...`  
+Protected by: `@UseGuards(JwtAuthGuard)`
+
+| Method | Endpoint | Purpose & Business Logic |
+|---|---|---|
+| `GET` | `/revision-reasons` | Returns standard enum/list of reasons for revision (e.g. Scope Change, Supplier Delay). |
+| `GET` | `/projects/:projectId/schedule-preview` | Previews proposed schedule changes before creating formal revision. |
+| `POST` | `/projects/:projectId/schedule-revisions` | Creates a new draft schedule revision (`ScheduleRevision`) for a project. |
+| `GET` | `/projects/:projectId/schedule-revisions` | Lists all revision records (`Rev 1`, `Rev 2`) for a project with approval status. |
+| `GET` | `/projects/:projectId/schedule-revisions/current` | Returns the currently active/released schedule revision baseline. |
+| `GET` | `/projects/:projectId/schedule-revisions/compare` | Compares two revisions (e.g. `baseRevId` vs `targetRevId`) and returns field-level diffs. |
+| `GET` | `/schedule-revisions/:revisionId` | Fetches revision metadata, target scope, and baseline snapshot. |
+| `GET` | `/schedule-revisions/:revisionId/changes` | Returns granular list of changed activities, dates, and assignees. |
+| `GET` | `/schedule-revisions/:revisionId/approvals` | Fetches multi-level approvers configured for the revision. |
+| `PUT` | `/schedule-revisions/:revisionId/approvals` | Updates approver assignments for the revision round. |
+| `POST` | `/schedule-revisions/:revisionId/submit` | Submits draft revision to approval state machine (`SUBMITTED`). |
+| `POST` | `/revision-approvals/:approvalId/decide` | Submits approval decision (`APPROVED` / `REJECTED`). Upon final approval, applies baseline to live schedule. |
+| `GET` | `/activities/:activityId/revisions` | Returns revision history specific to an individual activity. |
+| `GET` | `/activities/:activityId/approval-history` | Returns complete signoff chain for all historical revisions of the activity. |
+
+---
+
+### 2.7 Bill of Materials (BOM) (`src/modules/bom/bom.controller.ts`)
+Base path: `/bom`  
+Protected by: `@UseGuards(JwtAuthGuard)`
+
+| Method | Endpoint | Purpose & Business Logic |
+|---|---|---|
+| `GET` | `/bom/revisions` | Lists BOM revisions filtered by `productId` or `projectId`. |
+| `GET` | `/bom/revisions/:id` | Fetches single BOM revision with all line items and component specs. |
+| `POST` | `/bom/revisions` | Creates a new BOM revision header in `DRAFT` status. |
+| `PATCH` | `/bom/revisions/:id/status` | Transitions revision status (`DRAFT` $\rightarrow$ `RELEASED` $\rightarrow$ `OBSOLETE`). |
+| `POST` | `/bom/revisions/:id/lines` | Adds component line item to BOM (part number, quantity, UOM, reference designator). |
+| `PATCH` | `/bom/lines/:id` | Modifies BOM line item quantity, scrap factor, or sourcing preference. |
+| `DELETE` | `/bom/lines/:id` | Removes component line from BOM revision. |
+| `GET` | `/bom/compare` | **BOM Diff Engine**: Compares two BOM revisions (`baseRevisionId` & `targetRevisionId`), returning added, removed, modified, and unchanged lines. |
+
+---
+
+### 2.8 Engineering Change Requests (ECR) (`src/modules/ecr/ecr.controller.ts`)
+Base path: `/ecr`  
+Protected by: `@UseGuards(JwtAuthGuard)`
+
+| Method | Endpoint | Purpose & Business Logic |
+|---|---|---|
+| `GET` | `/ecr` | Lists ECRs with status filters (`DRAFT`, `SUBMITTED`, `APPROVED`, `REJECTED`, `CONVERTED`). |
+| `GET` | `/ecr/:id` | Fetches ECR details, reason, affected items, and approval history. |
+| `POST` | `/ecr` | Creates a new Engineering Change Request. |
+| `PATCH` | `/ecr/:id` | Updates draft ECR description, priority, or justification. |
+| `POST` | `/ecr/:id/submit` | Submits ECR for engineering review (`SUBMITTED`). |
+| `POST` | `/ecr/:id/approve` | Approves ECR (`APPROVED`), making it eligible for ECO conversion. |
+| `POST` | `/ecr/:id/reject` | Rejects ECR with reason (`REJECTED`). |
+| `POST` | `/ecr/:id/convert-to-eco` | **Auto-generates an ECO** (`Engineering Change Order`) from the approved ECR and links the records. |
+
+---
+
+### 2.9 Engineering Change Orders (ECO) (`src/modules/eco/eco.controller.ts`)
+Base path: `/eco`  
+Protected by: `@UseGuards(JwtAuthGuard)`
+
+| Method | Endpoint | Purpose & Business Logic |
+|---|---|---|
+| `GET` | `/eco` | Lists ECOs with implementation status (`PENDING`, `IN_PROGRESS`, `RELEASED`). |
+| `GET` | `/eco/:id` | Fetches ECO with checklist tasks, linked ECR, and affected components. |
+| `POST` | `/eco` | Creates direct ECO record. |
+| `PATCH` | `/eco/:id` | Updates ECO details and rollout target dates. |
+| `PATCH` | `/eco/:id/checklist` | Updates implementation checklist items (Tooling, ERP, Drawings, Quality). |
+| `POST` | `/eco/:id/complete` | Validates checklist completion and advances status to `RELEASED`. |
+| `DELETE` | `/eco/:id` | Cancels or removes ECO. |
+
+---
+
+### 2.10 Quality Assurance (`src/modules/quality/quality.controller.ts`)
+Base path: `/quality`  
+Protected by: `@UseGuards(JwtAuthGuard)`
+
+| Method | Endpoint | Purpose & Business Logic |
+|---|---|---|
+| `GET` | `/quality/plans` | Lists quality inspection plans by product/project. |
+| `GET` | `/quality/plans/:id` | Fetches quality plan with inspection criteria, sample sizes, and AQL standards. |
+| `POST` | `/quality/plans` | Creates a quality plan record. |
+| `PATCH` | `/quality/plans/:id` | Updates quality plan parameters. |
+| `GET` | `/quality/inspections` | Lists quality inspection execution records with pass/fail metrics. |
+| `POST` | `/quality/inspections` | Records inspection results. (Future linkage: automatically raises `Nonconformance` record on failure). |
+
+---
+
+### 2.11 Suppliers & Components Catalog (`src/modules/suppliers/suppliers.controller.ts`)
+Base path: `/suppliers`  
+Protected by: `@UseGuards(JwtAuthGuard)`
+
+| Method | Endpoint | Purpose & Business Logic |
+|---|---|---|
+| `GET` | `/suppliers` | Lists registered suppliers with qualification rating and contact details. |
+| `GET` | `/suppliers/:id` | Fetches single supplier profile. |
+| `POST` | `/suppliers` | Registers a new supplier. |
+| `PATCH` | `/suppliers/:id` | Updates supplier profile or status (`ACTIVE`, `BLOCKED`, `AUDIT_PENDING`). |
+| `DELETE` | `/suppliers/:id` | Removes supplier record. |
+| `GET` | `/suppliers/catalog/components` | Returns components catalog with manufacturer part numbers and specifications. |
+| `POST` | `/suppliers/catalog/components` | Registers new component in catalog. |
+| `POST` | `/suppliers/catalog/components/:id/sourcing` | Links component to a supplier with lead time, unit cost, and preferred flag (`ComponentSupplier`). |
+| `DELETE` | `/suppliers/catalog/sourcing/:sourceId` | Removes component-supplier sourcing linkage. |
+
+---
+
+### 2.12 Master Data & Bulk Import (`src/modules/master-data/master-data.controller.ts`)
+Base path: `/master-data`  
+Protected by: `@UseGuards(JwtAuthGuard)`
+
+| Method | Endpoint | Purpose & Business Logic |
+|---|---|---|
+| `GET` | `/master-data/all` | Returns complete hierarchy: Brands $\rightarrow$ Categories $\rightarrow$ SubCategories $\rightarrow$ Models. |
+| `GET` | `/master-data/brands` | Lists all brand entities. |
+| `POST` | `/master-data/brands` | Creates brand. |
+| `PATCH` | `/master-data/brands/:id` | Updates brand. |
+| `DELETE` | `/master-data/brands/:id` | Deletes brand. |
+| `GET` | `/master-data/categories` | Lists categories for a brand. |
+| `POST` | `/master-data/categories` | Creates category. |
+| `PATCH` | `/master-data/categories/:id`| Updates category. |
+| `DELETE` | `/master-data/categories/:id`| Deletes category. |
+| `GET` | `/master-data/sub-categories` | Lists sub-categories. |
+| `POST` | `/master-data/sub-categories` | Creates sub-category. |
+| `PATCH` | `/master-data/sub-categories/:id`| Updates sub-category. |
+| `DELETE` | `/master-data/sub-categories/:id`| Deletes sub-category. |
+| `GET` | `/master-data/models` | Lists base product models. |
+| `POST` | `/master-data/models` | Creates base model. |
+| `PATCH` | `/master-data/models/:id` | Updates base model. |
+| `DELETE` | `/master-data/models/:id` | Deletes base model. |
+| `GET` | `/master-data/customers` | Lists customer organizations for RFQ alignment. |
+| `POST` | `/master-data/customers` | Creates customer record. |
+| `PATCH` | `/master-data/customers/:id` | Updates customer details. |
+| `DELETE` | `/master-data/customers/:id` | Deletes customer record. |
+| `GET` | `/master-data/grades` | Lists Development Grades (Grade 1 through Grade 5). |
+| `POST` | `/master-data/grades` | Creates custom development grade. |
+| `PATCH` | `/master-data/grades/:id` | Updates grade definition. |
+| `DELETE` | `/master-data/grades/:id` | Deletes grade definition. |
+| `GET` | `/master-data/grades/:id/config` | Retrieves full grade configuration (associated roles and activities). |
+| `GET` | `/master-data/grades/:id/roles` | Lists required project roles for grade. |
+| `PUT` | `/master-data/grades/:id/roles` | Updates required roles mapping for grade. |
+| `GET` | `/master-data/grades/:id/activities` | Lists active activities for grade. |
+| `PUT` | `/master-data/grades/:id/activities` | Configures activity subset included in grade schedule. |
+| `GET` | `/master-data/project-roles` | Lists project-level roles used in team assignment. |
+| `POST` | `/master-data/project-roles` | Creates project role. |
+| `PATCH` | `/master-data/project-roles/:id` | Updates project role. |
+| `DELETE` | `/master-data/project-roles/:id` | Deletes project role. |
+| `POST` | `/master-data/import/validate` | **Stage 1 of CSV Import**: Validates uploaded file structure and foreign keys, returning row-by-row validation report. |
+| `POST` | `/master-data/import/commit` | **Stage 2 of CSV Import**: Persists validated rows in transaction. *(Audit note: Catch block needs improvement to report skipped vs failed rows).* |
+| `GET` | `/master-data/form-fields` | Returns custom dynamic fields configured for project wizard. |
+| `POST` | `/master-data/form-fields` | Creates custom dynamic field. |
+| `PATCH` | `/master-data/form-fields/:id`| Updates custom field parameters. |
+| `DELETE` | `/master-data/form-fields/:id`| Deletes custom field. |
+
+---
+
+### 2.13 Notifications (`src/modules/notifications/notifications.controller.ts`)
+Base path: `/notifications`  
+Protected by: `@UseGuards(JwtAuthGuard)`
+
+| Method | Endpoint | Purpose & Business Logic |
+|---|---|---|
+| `GET` | `/notifications` | Fetches notification list for the authenticated user, ordered by timestamp descending. |
+| `PATCH` | `/notifications/:id/read` | Marks a specific notification as read. |
+| `POST` | `/notifications/mark-all-read` | Marks all notifications for the authenticated user as read. |
+
+---
+
+## 3. Security Remediation Plan for Controllers
+
+Per [`PROJECT-AUDIT.md`](file:///f:/PLM/PROJECT-AUDIT.md), the following fixes must be prioritized:
+
+1. **Protect `UsersController`**:
+   Add `@UseGuards(JwtAuthGuard)` to `backend/src/users/users.controller.ts` to prevent unauthenticated user creation/modification.
+2. **Protect `OpenprojectController`**:
+   Add `@UseGuards(JwtAuthGuard)` to `backend/src/modules/openproject/openproject.controller.ts` to secure work package CRUD and document attachments.
+3. **De-duplicate / Guard Directory Endpoints**:
+   Remove or protect unauthenticated `/auth/users`, `/auth/designations`, and `/auth/departments` in `backend/src/auth/auth.controller.ts`.
+4. **Enforce Role-Based Access Control (RBAC)**:
+   Create `@Roles(...)` decorator and `RolesGuard` to validate permissions against `UserRole` $\rightarrow$ `RolePermission` tables in MySQL.
+5. **Add Global DTO Validation**:
+   Install `class-validator` and `class-transformer` and bind `new ValidationPipe({ whitelist: true })` in `backend/src/main.ts`.

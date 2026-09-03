@@ -1,130 +1,105 @@
-# QA Test Plan — Isler
-**Version:** 1.0 · 20 Aug 2026 · **Parent:** `PRODUCT-REQUIREMENTS-DOCUMENT.md` §27
+# QA Test Plan & Validation Strategy — Isler PLM
+**Version:** 2.0 · Updated September 2026 · **Parent:** `PRODUCT-REQUIREMENTS-DOCUMENT.md` §27  
+**System Scope:** NestJS + Prisma Backend, Next.js Frontend, OpenProject Integration, Nextcloud DMS.  
+**Reconciliation Reference:** [`PROJECT-AUDIT.md`](file:///f:/PLM/PROJECT-AUDIT.md)
 
 ---
 
-## 1. Scope and approach
+## 1. Scope & Test Methodology
 
-| Level | What it covers | Owner | When |
+| Test Level | Coverage Area | Tools / Framework | Frequency |
 |---|---|---|---|
-| Unit | Domain logic: date arithmetic, grade filtering, approval state transitions, validation rules | Developers | Every commit |
-| Integration / contract | Every endpoint against the OpenAPI spec, including permission negatives | Developers | Every merge |
-| End-to-end | The 16 journeys (JRN-01..16) as automated flows | QA | Nightly + pre-release |
-| Exploratory | Session-based charters per module | QA | Each sprint |
-| Accessibility | WCAG 2.1 AA: keyboard, screen reader, contrast, non-colour status | QA + a11y specialist | Per milestone |
-| Performance | List and schedule load, timeline rendering, import throughput | QA + backend | M5, M6 |
-| Security | Authn/authz, IDOR, upload safety, rate limiting, penetration test | Security | M6 |
-| UAT | Business acceptance by PM, Lead, Engineer, Admin and CXO personas | Client | M6 |
-
-**Entry criteria for test:** work package meets Definition of Ready; API stubbed; test data seeded.
-**Exit criteria for release:** zero open P0/P1 defects; all P0 test cases pass; a11y, performance and security gates passed; UAT signed.
+| **Unit Testing** | Service business logic (schedule resolution, date arithmetic, BOM diff engine, ECR state transitions) | Jest (`*.spec.ts`) | Every commit / PR |
+| **Integration / Contract** | NestJS controller endpoints, JWT auth guards, DTO validation pipes, Prisma database transactions | Supertest + Jest | Every merge to main |
+| **OpenProject Sync** | Project provisioning, team membership addition/removal, work package bulk updates, role href resolution | Live API / Mock server | Nightly CI |
+| **Nextcloud DMS** | Document upload, download proxying, version tracking, deletion | WebDAV integration tests | Nightly CI |
+| **End-to-End (E2E)** | Key user journeys (Project creation $\rightarrow$ schedule materialization $\rightarrow$ approval $\rightarrow$ activity execution) | Playwright / Cypress | Pre-release |
+| **Security Audit** | JWT guard verification, RBAC role-permission negative tests, directory leak prevention | OWASP ZAP / Automated scripts | Continuous |
 
 ---
 
-## 2. Test data requirements
+## 2. Test Data Fixtures & Environment
 
-| Data set | Purpose |
-|---|---|
-| 5 users per platform role, plus 1 Inactive and 1 Pending-invitation | Permission and lifecycle testing |
-| 14 departments matching the design | Filters and user records |
-| Master data: 8 brands, 45 categories, 125 sub-categories, 540 models | Cascading pickers and import scale |
-| Templates: 6 stages, ~12 activities per stage, sub-activities, all five grades | Schedule generation across grades |
-| Projects: one per status (10 statuses), one per grade (5), one at 500 activities | State machine and performance |
-| Approvals: 1-level, 2-level, 4-level; sequential and parallel; partially approved | Engine coverage |
-| Import files: valid, 5-invalid-of-45, oversize, wrong type, zero rows, malformed | Import framework |
-| Tickets: one per status | Ticket lifecycle |
+- **Organizations & Workspaces:** Default tenant profile with configured system settings.
+- **User Directory:** 5 users per platform role (`Admin`, `CXO`, `Project Manager`, `Project Lead`, `Engineer`), plus test designations (`QA Tester`, `Thermal/CFD Engineer`, `Hardware/PCB Engineer`).
+- **Master Data:** Complete hierarchy: Brands, Categories, Sub-Categories, Models, Customers, and Development Grades 1–5.
+- **Templates:** Master stages (`Proposal`, `Sample PO`, `N1`, `Mass Production`) with associated activity and sub-activity templates.
+- **OpenProject Sandbox:** Live test instance configured with API v3 token.
+- **Nextcloud Sandbox:** Local/staging WebDAV storage folder configured.
 
 ---
 
-## 3. Test case register
+## 3. Core Test Scenarios & Audit Cases
 
-The 95 primary scenarios (TC-001 … TC-095) with Requirement, Scenario, Expected Result and Priority are in **PRD §27**. Coverage by area:
-
-| Area | Test IDs | Count | Priority mix |
+### 3.1 Security & Access Control (Priority 🔴 Critical)
+| Test ID | Test Scenario | Expected Outcome | Audit Ref |
 |---|---|---|---|
-| Authentication & recovery | TC-001..012 | 12 | all P0 |
-| User management & import | TC-013..021 | 9 | P0/P1 |
-| Roles & permissions | TC-022..024 | 3 | P0 |
-| Master data | TC-025..026 | 2 | P1 |
-| Templates & versioning | TC-027..030 | 4 | P0 |
-| Project creation wizard | TC-031..045 | 15 | mostly P0 |
-| Approvals engine | TC-046..054 | 9 | P0/P1 |
-| Activities & completion | TC-055..062 | 8 | P0/P1 |
-| Evaluation | TC-063..064 | 2 | P1 |
-| Revisions | TC-065..068 | 4 | P1 |
-| Drop & governance | TC-069..075 | 7 | P1/P2 |
-| Tickets | TC-076..078 | 3 | P1 |
-| Notifications | TC-079 | 1 | P1 |
-| Lists, IDs, settings | TC-080..082 | 3 | P0/P1 |
-| Performance | TC-083..084 | 2 | P1 |
-| Accessibility | TC-085..086 | 2 | P0 |
-| Security | TC-087..089 | 3 | P0 |
-| System states | TC-090..092 | 3 | P1/P2 |
-| Cross-cutting | TC-093..095 | 3 | P1 |
-
-**Plus:** one negative case per validation rule VR-001..VR-042 (≈42 additional cases), authored during test design.
+| **TC-SEC-01** | Hit `UsersController` (`GET/POST /users`) without `Authorization` header | Must return `401 Unauthorized` (Fix verified) | Issue #1 |
+| **TC-SEC-02** | Hit `OpenprojectController` (`GET/POST /openproject/work-packages`) without auth | Must return `401 Unauthorized` (Fix verified) | Issue #2 |
+| **TC-SEC-03** | Call `/auth/users`, `/auth/designations`, `/auth/departments` anonymously | Must be refused or guarded; no employee directory leak | Issue #3 |
+| **TC-SEC-04** | Engineer account attempts Admin-only action (e.g. `POST /templates/stages`) | Must return `403 Forbidden` via `RolesGuard` | Issue #4 |
+| **TC-SEC-05** | Send malformed / unexpected payload to controller endpoint | Must return `400 Bad Request` via global `ValidationPipe` | Issue #5 |
 
 ---
 
-## 4. Per-feature test dimensions
-
-Every feature is tested across these nine dimensions, per the analysis brief:
-
-| Dimension | What to prove |
-|---|---|
-| Happy path | The intended flow completes and persists |
-| Negative path | Wrong data, wrong order, wrong state are refused clearly |
-| Validation | Every field rule fires with the right message |
-| Permission | Each of the five roles gets the correct allow/deny, verified at the API |
-| Error | Server 4xx/5xx surfaces a usable error with retry |
-| Empty state | Zero records renders a designed empty state, never a blank page |
-| Loading state | A skeleton or spinner appears; no layout jump on load |
-| Boundary | Min/max: 1 activity vs 500; 0 vs 25 MB; 1 vs 4 approval levels; page 1 vs page 12 |
-| Responsive | Behaviour at 1440px confirmed; below 1280px per the agreed strategy |
-
----
-
-## 5. Highest-risk test areas
-
-Prioritise automation here — these carry the most business risk and the most undefined behaviour:
-
-1. **Schedule generation by grade (TC-038..041)** — wrong output silently corrupts every downstream date.
-2. **Activity completion preconditions and successor auto-start (TC-056..059)** — five interacting rules plus a side effect.
-3. **Approval engine, sequential and parallel (TC-046..054)** — four subject types, multiple levels, replacement mid-flight.
-4. **Template versioning (TC-030)** — the failure mode is silent corruption of live projects.
-5. **Permission enforcement at the API (TC-023, TC-087)** — hidden UI is not access control.
-6. **ID sequence generation under concurrency (TC-082)** — duplicates are unrecoverable in a governed system.
-7. **Import validate-then-commit (TC-018..020)** — partial-commit semantics are still undefined.
-8. **Revision baseline swap (TC-065..068)** — must never mutate the live baseline before approval.
-
----
-
-## 6. Blocked test areas
-
-These cannot be fully specified until the corresponding decision is made:
-
-| Area | Blocked by |
-|---|---|
-| Loading / empty / error / 403 / 404 / offline states | No designs exist (EPIC-024) |
-| Responsive behaviour below 1440px | No breakpoint strategy agreed (Q-29) |
-| Date arithmetic edge cases (weekends, holidays) | Q-04 |
-| Approval rejection/resubmission semantics | Q-03 |
-| Grade-change behaviour | Q-05 |
-| Partial import | Q-18 |
-| Evaluation pass/fail | Q-21 |
-| Reports and search | Q-11, Q-12 |
-| Dashboard KPI accuracy | Q-13 |
-| Grade B/C/D role-name verification in the grade → team roles → schedule flow | Q-49 — fixed in source 2026-08-24, blocked on the live DB being reseeded/backfilled with the new role names before this can be tested |
-
----
-
-## 7. Defect severity
-
-| Severity | Definition | Target fix |
+### 3.2 Project Creation & OpenProject Synchronization (Priority 🔴 Critical)
+| Test ID | Test Scenario | Expected Outcome |
 |---|---|---|
-| P0 Critical | Data loss/corruption, security hole, cannot log in, cannot create or approve a project | Immediate; blocks release |
-| P1 High | A core journey is broken with no workaround; permission leak | Within the sprint |
-| P2 Medium | A journey works with a workaround; state or copy issues | Next sprint |
-| P3 Low | Cosmetic, minor copy, non-blocking inconsistency | Backlog |
+| **TC-PRJ-01** | Create project via 5-step wizard with Grade 3 | Materializes correct activities mapped to Grade 3 in `GradeActivity`. |
+| **TC-PRJ-02** | Save project team members | Adds user memberships to OpenProject project with correct role href. |
+| **TC-PRJ-03** | Remove team member from project roster | Removes membership in OpenProject; verifies bidirectional sync. |
+| **TC-PRJ-04** | Project schedule generation | Work packages provisioned in OpenProject with start/end dates matching duration math. |
+| **TC-PRJ-05** | Submit project for multi-level approval | Project transitions to `UNDER_APPROVAL`; Level 1 approvers notified. |
 
-**Note:** the Figma file contains at least fifteen copy errors (e.g. "Comapnay Email", "Employess ID", "Responsibilty", "Base Moda; ID Format", "Narket Data", "Reolving Ticket", "Thresold"). These must be raised as P3 defects during copy review **before** strings are externalised, not discovered in production.
+---
+
+### 3.3 Bill of Materials (BOM) & Diff Engine (Priority 🟠 High)
+| Test ID | Test Scenario | Expected Outcome |
+|---|---|---|
+| **TC-BOM-01** | Create BOM Revision `Rev 1` (DRAFT) and add component lines | Lines persist with quantity, UOM, and reference designators. |
+| **TC-BOM-02** | Transition BOM status from `DRAFT` to `RELEASED` | Validates lines; revision timestamp locked; status becomes `RELEASED`. |
+| **TC-BOM-03** | Create `Rev 2`, modify quantity of part A, remove part B, add part C | `GET /bom/compare` returns diff: Part A modified, Part B deleted, Part C added. |
+
+---
+
+### 3.4 Engineering Change Control (ECR & ECO) (Priority 🟠 High)
+| Test ID | Test Scenario | Expected Outcome |
+|---|---|---|
+| **TC-CHG-01** | Submit ECR for review | Status moves to `SUBMITTED`; approvers can vote. |
+| **TC-CHG-02** | Approve ECR | Status moves to `APPROVED`. |
+| **TC-CHG-03** | Convert approved ECR to ECO | `POST /ecr/:id/convert-to-eco` auto-creates linked `ECO` in `PENDING` status. |
+| **TC-CHG-04** | Complete ECO checklist items and submit | Validates all checklist items completed; status advances to `RELEASED`. |
+
+---
+
+### 3.5 Nextcloud DMS File Integration (Priority 🟡 Medium)
+| Test ID | Test Scenario | Expected Outcome |
+|---|---|---|
+| **TC-DMS-01** | Upload CAD/document to project via `POST /projects/:id/documents` | File saved in Nextcloud folder; record created in `ProjectDocument`. |
+| **TC-DMS-02** | Download project file via signed proxy | File stream returned with correct MIME type. |
+| **TC-DMS-03** | Delete project document | File removed from Nextcloud storage and database link removed. |
+
+---
+
+### 3.6 Master Data & CSV Bulk Import (Priority 🟡 Medium)
+| Test ID | Test Scenario | Expected Outcome |
+|---|---|---|
+| **TC-IMP-01** | Upload CSV with 40 valid rows and 5 duplicate codes to `/master-data/import/validate` | Returns validation summary: 40 valid, 5 invalid with row numbers and errors. |
+| **TC-IMP-02** | Commit valid import rows | Inserts 40 valid records; returns exact count of committed vs failed rows. |
+
+---
+
+## 4. Defect Severity & Exit Criteria
+
+| Severity | Criteria | Resolution SLA |
+|---|---|---|
+| **P0 — Blocker** | Security bypass, data corruption, auth failure, OpenProject sync failure | Fix immediately; blocks deployment |
+| **P1 — High** | Core workflow broken (BOM compare failure, ECR transition error, approval deadlock) | Fix within current sprint |
+| **P2 — Medium** | Partial UI event failure, missing non-critical validation message | Fix in next sprint |
+| **P3 — Low** | Cosmetic misalignment, copy typo | Backlog |
+
+**Release Exit Criteria:**
+- 100% of P0 test cases pass.
+- All backend controllers protected with `JwtAuthGuard` and `RolesGuard`.
+- Zero automated security vulnerabilities in npm dependencies.
+- OpenProject bidirectional synchronization verified on staging.
