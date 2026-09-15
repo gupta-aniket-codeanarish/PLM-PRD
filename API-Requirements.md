@@ -11,9 +11,11 @@
 
 | Aspect | Standard | Codebase Implementation |
 |---|---|---|
-| **Base Path** | `/api` (or direct module prefix on port 3001) | Handled by NestJS controllers (`@Controller('...')`) |
-| **Authentication** | `Authorization: Bearer <jwt_access_token>` | Handled by `JwtAuthGuard` (`src/auth/guards/jwt-auth.guard.ts`) |
-| **Payload Format** | `application/json`; `multipart/form-data` for file uploads | `Multer` configured for file uploads to Nextcloud storage |
+| **Base Path** | Direct module prefix on port `4000` (e.g. `http://localhost:4000`) | Handled by NestJS controllers (`@Controller('...')`) |
+| **Authentication** | `Authorization: Bearer <jwt_access_token>` | Handled by `JwtAuthGuard` (`src/auth/jwt.guard.ts`) |
+| **Security Headers**| OWASP recommended security headers | Injected globally by `helmet` in `main.ts` (`SAMEORIGIN`, `nosniff`, `HSTS`) |
+| **Rate Limiting**  | Tiered IP throttling | Managed by `@nestjs/throttler` (Global 100/min; Auth 3–5/min) |
+| **Payload Format** | `application/json`; `multipart/form-data` for file uploads | `Multer` configured with 25MB limit and CAD/Doc whitelist |
 | **Primary Keys** | UUID v4 strings (`@id @default(uuid())`) | Standard across all Prisma models in `schema.prisma` |
 | **Date Format** | ISO-8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`) | Stored in MySQL `DATETIME(3)` with UTC offsets |
 | **Pagination** | `?page=1&pageSize=10&search=&status=` | Query parameters mapped in service pagination logic |
@@ -26,35 +28,34 @@
 ### 2.1 Authentication (`src/auth/auth.controller.ts`)
 Base path: `/auth`
 
-| Method | Endpoint | Auth | Purpose & Business Logic |
-|---|---|---|---|
-| `POST` | `/auth/login` | Public | Validates user credentials (`email`, `password`), returns `{ access_token, refresh_token, user }`. |
-| `POST` | `/auth/refresh` | Public | Exchanges a valid refresh token for a new access token. |
-| `POST` | `/auth/register` | Public | Self-registration endpoint for onboarding new team members. |
-| `POST` | `/auth/forgot-password`| Public | Initiates password reset flow, sends OTP / reset email. |
-| `POST` | `/auth/reset-password` | Public | Validates reset token/OTP and sets new hashed password. |
-| `GET` | `/auth/users` | 🔴 *Public* | *Security Audit Gap:* Leaks employee directory (name, email, employee ID, department). Should be removed or guarded. |
-| `GET` | `/auth/designations` | 🔴 *Public* | Returns list of company designations. |
-| `GET` | `/auth/departments` | 🔴 *Public* | Returns list of company departments. |
+| Method | Endpoint | Auth | Throttling | Purpose & Business Logic |
+|---|---|---|---|---|
+| `POST` | `/auth/login` | Public | **5 req/min** | Validates user credentials (`email`, `password`), returns `{ access_token, user }`. |
+| `POST` | `/auth/refresh` | `@UseGuards(JwtAuthGuard)` | Global (100/min) | Verifies session & active user status; issues refreshed JWT token. |
+| `POST` | `/auth/register` | Public | Global (100/min) | Self-registration endpoint for onboarding new team members. |
+| `POST` | `/auth/forgot-password`| Public | **3 req/min** | Initiates password reset flow; generates raw token, stores SHA-256 hash in DB, and dispatches reset email. |
+| `POST` | `/auth/reset-password` | Public | **5 req/min** | Hashes input token with SHA-256, verifies unexpired token, and updates password. |
+| `GET` | `/auth/users` | `@UseGuards(JwtAuthGuard)` | Global (100/min) | Returns tenant-isolated assignable employee directory, cached per-tenant for 60 seconds. |
+| `GET` | `/auth/designations` | Public | Global (100/min) | Returns list of company designations for registration dropdowns. |
+| `GET` | `/auth/departments` | Public | Global (100/min) | Returns list of company departments for registration dropdowns. |
 
 ---
 
 ### 2.2 Users & Organization Management (`src/users/users.controller.ts`)
 Base path: `/users`  
-> [!WARNING]
-> **Security Audit Finding:** `UsersController` currently lacks the `@UseGuards(JwtAuthGuard)` decorator. Securing this controller is priority #1.
+Protected by: `@UseGuards(JwtAuthGuard)`
 
 | Method | Endpoint | Guard | Purpose & Business Logic |
 |---|---|---|---|
-| `GET` | `/users` | None ⚠️ | Returns paginated list of all users, filtered by department, designation, or active status. |
-| `GET` | `/users/organizations` | None ⚠️ | Returns tenant organization metadata and settings. |
-| `GET` | `/users/roles` | None ⚠️ | Returns available platform roles (`Admin`, `CXO`, `Project Manager`, `Project Lead`, `Engineer`). |
-| `GET` | `/users/next-employee-id` | None ⚠️ | Generates next auto-incremented employee code (`EMP-xxxxx`). |
-| `POST` | `/users/sync-to-openproject` | None ⚠️ | Provisions unlinked local users into OpenProject via OpenProject API v3. |
-| `GET` | `/users/:id` | None ⚠️ | Retrieves single user profile with assigned roles and department. |
-| `POST` | `/users` | None ⚠️ | Creates a new user record with hashed password and role assignments. |
-| `PATCH` | `/users/:id` | None ⚠️ | Updates user profile, contact info, department, designation, or roles. |
-| `DELETE` | `/users/:id` | None ⚠️ | Soft-deletes / deactivates user (`status = INACTIVE`). |
+| `GET` | `/users` | `JwtAuthGuard` | Returns paginated list of all users, filtered by department, designation, or active status. |
+| `GET` | `/users/organizations` | `JwtAuthGuard` | Returns tenant organization metadata and settings. |
+| `GET` | `/users/roles` | `JwtAuthGuard` | Returns available platform roles (`Admin`, `CXO`, `Project Manager`, `Project Lead`, `Engineer`). |
+| `GET` | `/users/next-employee-id` | `JwtAuthGuard` | Generates next auto-incremented employee code (`EMP-xxxxx`). |
+| `POST` | `/users/sync-to-openproject` | `JwtAuthGuard` | Provisions unlinked local users into OpenProject via OpenProject API v3. |
+| `GET` | `/users/:id` | `JwtAuthGuard` | Retrieves single user profile with assigned roles and department. |
+| `POST` | `/users` | `JwtAuthGuard` | Creates a new user record with hashed password and role assignments. |
+| `PATCH` | `/users/:id` | `JwtAuthGuard` | Updates user profile, contact info, department, designation, or roles (self or admin). |
+| `DELETE` | `/users/:id` | `JwtAuthGuard` | Soft-deletes / deactivates user (`status = INACTIVE`) (self or admin). |
 
 ---
 
@@ -308,17 +309,26 @@ Protected by: `@UseGuards(JwtAuthGuard)`
 
 ---
 
-## 3. Security Remediation Plan for Controllers
+## 3. Security Remediation Status & Architecture
 
-Per [`PROJECT-AUDIT.md`](file:///f:/PLM/PROJECT-AUDIT.md), the following fixes must be prioritized:
+Per [`PROJECT-AUDIT.md`](file:///f:/PLM/PROJECT-AUDIT.md), the critical security flaws have been remediated:
 
-1. **Protect `UsersController`**:
-   Add `@UseGuards(JwtAuthGuard)` to `backend/src/users/users.controller.ts` to prevent unauthenticated user creation/modification.
-2. **Protect `OpenprojectController`**:
-   Add `@UseGuards(JwtAuthGuard)` to `backend/src/modules/openproject/openproject.controller.ts` to secure work package CRUD and document attachments.
-3. **De-duplicate / Guard Directory Endpoints**:
-   Remove or protect unauthenticated `/auth/users`, `/auth/designations`, and `/auth/departments` in `backend/src/auth/auth.controller.ts`.
-4. **Enforce Role-Based Access Control (RBAC)**:
-   Create `@Roles(...)` decorator and `RolesGuard` to validate permissions against `UserRole` $\rightarrow$ `RolePermission` tables in MySQL.
-5. **Add Global DTO Validation**:
-   Install `class-validator` and `class-transformer` and bind `new ValidationPipe({ whitelist: true })` in `backend/src/main.ts`.
+1. ✅ **Protect `UsersController`**:
+   `@UseGuards(JwtAuthGuard)` is active across `backend/src/users/users.controller.ts`, requiring authenticated session and admin role for user management.
+2. ✅ **Protect `OpenprojectController`**:
+   `@UseGuards(JwtAuthGuard)` is active at class level on `backend/src/modules/openproject/openproject.controller.ts`, securing all work packages, templates, and document endpoints.
+3. ✅ **Guard & Isolate Directory Endpoints**:
+   `GET /auth/users` in `backend/src/auth/auth.controller.ts` is protected with `@UseGuards(JwtAuthGuard)` and isolated per tenant using a 60-second TTL partitioned cache.
+4. ✅ **Rate Limiting (`@nestjs/throttler`)**:
+   Global rate limit (100 req/min) active with strict brute-force limits on `/auth/login` (5 req/min), `/auth/forgot-password` (3 req/min), and `/auth/reset-password` (5 req/min).
+5. ✅ **HTTP Security Headers (`helmet`)**:
+   Mounted in `main.ts` setting `X-Frame-Options: SAMEORIGIN`, `X-Content-Type-Options: nosniff`, and `Strict-Transport-Security`.
+6. ✅ **File Upload Constraints (`upload.config.ts`)**:
+   Enforced 25 MB max size and 10 files limit on `POST /projects/:id/documents` and `POST /openproject/work-packages/:wpId/documents`, whitelisting CAD/drawings/documents and rejecting executable scripts.
+7. ✅ **Token Cryptographic Hashing**:
+   Password reset and tenant invitation tokens are stored as SHA-256 hashes in MySQL; raw tokens are transmitted only via email.
+
+### Future Enterprise Roadmap:
+1. **Granular Permission Decorators**: Expand binary `isAdmin` check to permission-based decorators (`@RequirePermissions(...)`) backed by `RolePermission` tables.
+2. **Global DTO Validation Pipe**: Bind `new ValidationPipe({ whitelist: true })` in `backend/src/main.ts`.
+
